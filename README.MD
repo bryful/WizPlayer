@@ -1,6 +1,6 @@
 # WizPlayer
 
-Androidを主対象に、FC・GB/GBC・SFC向けの対象RPGを遊ぶためのエミュレータープレイヤーです。ゲームROMは付属しません。
+Androidを主対象に、FC・GB/GBC・SFC向けの対象RPG(Wizardry)を遊ぶためのエミュレータープレイヤーです。ゲームROMは付属しません。
 
 
 
