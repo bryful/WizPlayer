@@ -83,7 +83,7 @@ void drawWindowMenu(HDC dc, const RECT& client, const std::wstring& title,
 
 void render(HWND window, const std::array<gambatte::video_pixel_t,160*144>& pixels,
             const BITMAPINFO& bitmap, bool menu, int row, int slot, bool swap, bool swapXY,
-            const std::wstring& status, const fs::path& saves, const fs::path& rom,bool skipLogo,int speedHalf,int crtMode,const RewardSupport& rewards,const CreationSupport& creation,const MpSupport& mp,const PartySupport& party,bool characterMenu,const SpellCharacter& selectedCharacter,SpellSupport& spells,gambatte::GB& gb,ItemMenu& items) {
+            const std::wstring& status, const fs::path& saves, const fs::path& rom,bool skipLogo,int speedHalf,int crtMode,const RewardSupport& rewards,const CreationSupport& creation,const MpSupport& mp,const PartySupport& party,const Dq3Personality& personality,bool characterMenu,const SpellCharacter& selectedCharacter,SpellSupport& spells,gambatte::GB& gb,ItemMenu& items) {
     RECT r; GetClientRect(window,&r);
     if (r.right <= 0 || r.bottom <= 0) return;
     const LONG contentBottom=std::max(1L,r.bottom-44);
@@ -104,6 +104,11 @@ void render(HWND window, const std::array<gambatte::video_pixel_t,160*144>& pixe
             L"獲得お金 : "+(rewards.goldSupported()?L"×"+std::to_wstring(rewards.gold()):std::wstring(L"対象外（外伝1〜3・GBC版I〜III）")),
             L"作成ボーナス最大 : "+(creation.supported()?std::wstring(creation.enabled()?L"ON":L"OFF"):std::wstring(L"対象外（外伝1〜3・GBC版）")),L"キャラクターサポート",L"MP消費なし : "+(mp.supported()?std::wstring(mp.enabled()?L"ON":L"OFF"):std::wstring(L"対象外（外伝1）")),L"善悪混合 : "+(party.supported()?std::wstring(party.enabled()?L"ON":L"OFF"):std::wstring(L"対象外（外伝1）")),L"迷宮マップ・移動（F3 / RT）",std::wstring(L"X / Y 入れ替え : ")+(swapXY?L"ON":L"OFF"),L"パーティーのアイテム編集",
             std::wstring(L"ブラウン管  ")+(crtMode==0?L"OFF":crtMode==1?L"弱":L"標準")};
+        if(personality.supported()){
+            lines.push_back(std::wstring(L"性格診断スキップ : ")+(personality.enabled()?L"ON":L"OFF"));
+            const int current=personality.current(gb);
+            lines.push_back(std::wstring(L"勇者の性格 : ")+(current>=0?Dq3Personality::names[current]:L"冒険中に変更可"));
+        }
         if(characterMenu){
             auto choice=[](int index,const auto& labels){
                 return index>=0?std::wstring(L"‹ ")+labels[index]+L" ›":std::wstring(L"対象外");
@@ -450,8 +455,18 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
                 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";notice(applied?L"変更は適用済みですが通常セーブを保存できません":L"通常セーブの保存に失敗したため適用を中止しました");}
             }
           }else{
-            if(pressed[Up]) row=(row+18)%19;
-            if(pressed[Down]) row=(row+1)%19;
+            auto& personality=turbo.personality();
+            const int menuRows=personality.supported()?21:19;
+            if(pressed[Up]) row=(row+menuRows-1)%menuRows;
+            if(pressed[Down]) row=(row+1)%menuRows;
+            if(row==19&&(pressed[Left]||pressed[Right]||pressed[Confirm]))
+                personality.enable(!personality.enabled());
+            if(row==20&&(pressed[Left]||pressed[Right])){
+                const int current=personality.current(*gb);
+                if(current>=0)
+                    personality.set(*gb,(current+Dq3Personality::count+(pressed[Right]?1:-1))%Dq3Personality::count);
+                else notice(L"勇者の性格は冒険中に変更できます");
+            }
             if(row==0&&(pressed[Left]||pressed[Right])) { slot=(slot-1+(pressed[Right]?1:4))%5+1; persist(); }
             if(row==4&&(pressed[Left]||pressed[Right]||pressed[Confirm])) { swap=!swap; persist(); }
             if(row==18&&(pressed[Left]||pressed[Right]||pressed[Confirm])) {
@@ -526,7 +541,7 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
         if(!menu&&!dungeonMap.open&&!items.open) {unsigned held=input.value;unsigned samples=turbo.run(held,input.value,pixels,sound);audio.push(sound.data(),samples);}
         if(std::chrono::steady_clock::now()>statusUntil) status.clear();
         auto display=pixels;if(dungeonMap.open)drawDungeonMap(dungeonMap,*gb,display,true);
-        if(!IsIconic(window)) render(window,display,bitmap,menu,characterMenu?characterRow:row,slot,swap,swapXY,status,saves,rom,skipLogo,speedHalf,dungeonMap.open||items.open?0:crtMode,turbo.rewards(),turbo.creation(),turbo.mp(),turbo.party(),characterMenu,selectedCharacter,turbo.spells(),*gb,items);
+        if(!IsIconic(window)) render(window,display,bitmap,menu,characterMenu?characterRow:row,slot,swap,swapXY,status,saves,rom,skipLogo,speedHalf,dungeonMap.open||items.open?0:crtMode,turbo.rewards(),turbo.creation(),turbo.mp(),turbo.party(),turbo.personality(),characterMenu,selectedCharacter,turbo.spells(),*gb,items);
         deadline+=std::chrono::nanoseconds(16742706); std::this_thread::sleep_until(deadline);
         auto now=std::chrono::steady_clock::now(); if(now-lastFlush>std::chrono::seconds(10)) {
             try { flush(); } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; notice(L"通常セーブの保存に失敗しました"); } lastFlush=now;

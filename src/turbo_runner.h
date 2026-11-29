@@ -6,6 +6,7 @@
 #include "spell_support.h"
 #include "mp_support.h"
 #include "party_support.h"
+#include "dq3_personality.h"
 
 class TurboRunner {
     gambatte::GB* main_=nullptr;
@@ -21,6 +22,7 @@ class TurboRunner {
     SpellSupport spells_;
     MpSupport mp_;
     PartySupport party_;
+    Dq3Personality personality_;
     unsigned dqSong_=255;
     unsigned walkingDirection_=0,scrollHold_=0;
     static constexpr bool validSpeed(unsigned value) {
@@ -64,6 +66,7 @@ class TurboRunner {
     }
     static bool command(void* user,unsigned pc,unsigned sp,unsigned address,unsigned value){
         auto& self=*static_cast<TurboRunner*>(user);
+        self.personality_.observe(*self.main_,pc,address,value);
         self.spells_.observe(*self.main_,pc,address,value);
         if(!self.party_.write(*self.main_,pc,sp,address,value))return false;
         if(!self.spells_.write(*self.main_,pc,address,value))return false;
@@ -99,7 +102,7 @@ class TurboRunner {
     }
 public:
     ~TurboRunner(){detach();}
-    void detach(){party_.detach();if(main_)main_->setWriteFilter(nullptr,nullptr);main_=nullptr;music_.reset();}
+    void detach(){personality_.cancel();party_.detach();if(main_)main_->setWriteFilter(nullptr,nullptr);main_=nullptr;music_.reset();}
     void attach(gambatte::GB& main,const std::vector<char>& rom,GameProfile profile){
         detach();main_=&main;gameId_=profile.id;rom_.clear();halfSpeed_=2;remainder_=0;effectCommands_=musicCommands_=0;clearRepeat();
         driver_=MusicPlayer::driver(rom);dqSong_=255;
@@ -108,9 +111,10 @@ public:
         spells_.attach(rom);
         mp_.attach(rom);
         party_.attach(main,rom);
+        personality_.attach(rom);
         spells_.resync(main);
         if(MusicPlayer::supported(rom))rom_=rom;
-        if(!rom_.empty()||rewards_.supported()||creation_.supported()||spells_.supported()||mp_.supported()||party_.supported())main_->setWriteFilter(command,this);
+        if(!rom_.empty()||rewards_.supported()||creation_.supported()||spells_.supported()||mp_.supported()||party_.supported()||personality_.supported())main_->setWriteFilter(command,this);
     }
     bool supported()const{return !rom_.empty();}
     bool speed(int halfSpeed){
@@ -128,6 +132,7 @@ public:
     SpellSupport& spells(){return spells_;}
     MpSupport& mp(){return mp_;}
     PartySupport& party(){return party_;}
+    Dq3Personality& personality(){return personality_;}
     void resetInput(){clearRepeat();}
     void restartAudio(bool force=false){
         bool needed=force||music_!=nullptr;
@@ -172,10 +177,18 @@ public:
             if(combined)music_=std::move(nextMusic);
             else restartAudio(); // Legacy files do not contain an audio-core position.
         }catch(...){main_->loadState(backup.data(),backup.size());throw;}
+        personality_.cancel();
         halfSpeed_=restoredSpeed;remainder_=restoredRemainder;clearRepeat();spells_.resync(*main_);return true;
     }
     unsigned run(unsigned held,unsigned& input,std::array<gambatte::video_pixel_t,160*144>& pixels,
             std::array<gambatte::uint_least32_t,40000>& sound){
+        if(personality_.busy()){
+            input=0;
+            const auto progress=personality_.advance(*main_,rom_,pixels,sound);
+            if(progress==Dq3Personality::Progress::Complete){dqSong_=10;restartAudio();}
+            clearRepeat();
+            return 0;
+        }
         ++tick_;unsigned due=held&~previous_;
         for(unsigned i=0;i<8;i++){
             unsigned bit=1u<<i;
@@ -207,6 +220,7 @@ public:
             unsigned scrollX=io[-0x3d],scrollY=io[-0x3e];
             samples=35112;
             main_->runFor(pixels.data(),160,sound.data(),sound.size(),samples);
+            if(personality_.busy())break;
             if(driver_.dq&&direction&&!(held&15)&&(input&direction)&&
                 (scrollX!=io[-0x3d]||scrollY!=io[-0x3e]))scrollHold_=4;
         }

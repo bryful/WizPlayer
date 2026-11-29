@@ -24,6 +24,8 @@ final class NativeCore {
     static native boolean rewardsSupported(long core);
     static native boolean goldRewardsSupported(long core);
     static native boolean setRewards(long core,int experience,int gold);
+    static native int dq3SkipMode(long core,int mode);
+    static native String dq3Personality(long core,int direction);
     static native boolean maxBonusSupported(long core);
     static native boolean setMaxBonus(long core,boolean enabled);
     static native boolean learnsMaximumMp(long core);

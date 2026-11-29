@@ -186,11 +186,15 @@ public:
         return wiiz_core_audio(player.get(),count);
     }
     void skipBootLogo() {
-        if(!scenario || !wiiz_core_wizardry_assists_supported(game))return;
+        if(profile!=122 && (!scenario || !wiiz_core_wizardry_assists_supported(game)))return;
         const auto before=snapshot(game);
-        for(unsigned frame=0;frame<900;++frame) {
-            if(wiiz_core_title_ready(game))return;
-            if(!wiiz_core_frame(game))break;
+        if(profile==122) {
+            if(wiiz_core_ff2_skip_boot(game))return;
+        } else {
+            for(unsigned frame=0;frame<900;++frame) {
+                if(wiiz_core_title_ready(game))return;
+                if(!wiiz_core_frame(game))break;
+            }
         }
         if(!restore(game,before.data(),before.size()))
             throw std::runtime_error("FC起動状態を復元できません");

@@ -230,6 +230,30 @@ int wiiz_core_frame(WiizCore* core) {
         if (event & EMULATOR_EVENT_UNTIL_TICKS) return 0;
     }
 }
+int wiiz_core_ff2_skip_boot(WiizCore* core) {
+    Emulator* e=core->e;
+    if(core->reward_profile!=122 || e->ci.mapper!=2 || e->ci.prg8k_banks!=32)return 0;
+    static const uint8_t logoCode[]={0xa5,0xfa,0xc9,0x77,0xf0,0x0f,0xa9,0x77,0x85,0xfa,
+        0x20,0x76,0xf4,0xa9,0x0e,0x20,0x03,0xfe,0x20,0x90,0xb8};
+    static const uint8_t prologueCode[]={0xa2,0x18,0x20,0x51,0xb4,0xa9,0x49,0x20,0xf0,0xb3,
+        0x20,0x32,0xb9,0xa9,0x00,0x8d,0x15,0x40,0x8d,0x01,0x20,0x60};
+    uint8_t* const logo=e->ci.prg_data+0x3c051;
+    uint8_t* const prologue=e->ci.prg_data+0x3b8f0;
+    if(memcmp(logo,logoCode,sizeof(logoCode)) || memcmp(prologue,prologueCode,sizeof(prologueCode)))return 0;
+
+    // ロゴの呼び出しとプロローグの描画を省き、音声・画面の終了処理へ進む。
+    static const uint8_t nopCall[]={0xea,0xea,0xea};
+    static const uint8_t jumpToCleanup[]={0x4c,0xfd,0xb8};
+    memcpy(logo+10,nopCall,sizeof(nopCall));
+    memcpy(prologue,jumpToCleanup,sizeof(jumpToCleanup));
+    // 入力なしでセーブ選択画面の描画が完了するまで起動を進める。
+    unsigned frame=0;
+    while(frame<60 && wiiz_core_frame(core))++frame;
+    // 起動処理の間だけ変更し、ステートの読み込み時は元の命令列を使う。
+    memcpy(logo+10,logoCode+10,sizeof(nopCall));
+    memcpy(prologue,prologueCode,sizeof(jumpToCleanup));
+    return frame==60;
+}
 void wiiz_core_pixels(WiizCore* core, uint32_t* rgba) { emulator_convert_frame_buffer(core->e, rgba); }
 const float* wiiz_core_audio(WiizCore* core, size_t* count) { *count = core->audio_count; return core->audio; }
 size_t wiiz_core_sram_size(WiizCore* core) { return core->e->ci.has_bat_ram ? core->e->ci.prgram_bytes : 0; }

@@ -69,13 +69,18 @@ final class ControllerLayout {
         float shoulderY=groupY-small-gap;
         if(portrait) {
             put(8,gap,0,w*.22f,small);put(9,w-gap-w*.22f,0,w*.22f,small);
-            put(13,w*.38f,0,w*.24f,small);put(14,w*.38f,small+gap,w*.24f,small);
-            put(10,gap,small+gap,w*.22f,small);put(11,w-gap-w*.22f,small+gap,w*.22f,small);
+            put(13,w*.38f,0,w*.24f,small);
+            float utility=(w-5*gap)/4, utilityY=small+gap;
+            put(10,gap,utilityY,utility,small);
+            put(14,2*gap+utility,utilityY,utility,small);
+            put(12,3*gap+2*utility,utilityY,utility,small);
+            put(11,4*gap+3*utility,utilityY,utility,small);
         } else {
             float column=(rail-3*gap)/2,second=2*gap+column;
             put(8,gap,gap,column,small);put(9,second,gap,column,small);
             put(13,gap,small+2*gap,column,small);put(14,second,small+2*gap,column,small);
             put(10,w-rail+gap,gap,column,small);put(11,w-rail+second,gap,column,small);
+            put(12,w-rail+gap,small+2*gap,rail-2*gap,small);
         }
         put(6,left+pitch,groupY,key,key);put(5,left,groupY+pitch,key,key);
         put(4,left+2*pitch,groupY+pitch,key,key);put(7,left+pitch,groupY+2*pitch,key,key);

@@ -242,6 +242,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         NativeCore.setRewards(next,NativeCore.rewardsSupported(next)?chosen.experienceMultiplier():1,
             NativeCore.goldRewardsSupported(next)?chosen.goldMultiplier():1);
         view.rewardSupported=NativeCore.rewardsSupported(next);view.goldRewardSupported=NativeCore.goldRewardsSupported(next);
+        view.dq3SkipMode=NativeCore.dq3SkipMode(next,-1);view.dq3Personality=null;
         NativeCore.setMaxBonus(next,chosen.maxBonus());view.bonusSupported=NativeCore.maxBonusSupported(next);
         NativeCore.setNoMpCost(next,chosen.noMpCost());view.mpSupported=NativeCore.mpSupported(next);
         NativeCore.setMixedParty(next,chosen.mixedParty());view.partySupported=NativeCore.partySupported(next);
@@ -404,6 +405,13 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
         if(view.supportMenu){
             if(row==0&&adjust==0){view.supportMenu=false;view.menuRow=9;}
+            else if(view.dq3SkipMode>=0&&row==3&&core!=0){
+                view.dq3SkipMode=NativeCore.dq3SkipMode(core,1-view.dq3SkipMode);
+            }
+            else if(view.dq3SkipMode>=0&&row==4&&adjust!=0&&core!=0){
+                view.dq3Personality=NativeCore.dq3Personality(core,adjust);
+                if(view.dq3Personality==null)message("勇者の性格は冒険中に変更できます");
+            }
             else if(view.gameOptionsSupported!=0&&row>=3){
                 int bit=view.gameOptionBit(row);
                 int options=view.gameOptions^bit;
@@ -425,7 +433,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 if(core!=0&&NativeCore.setMaxBonus(core,!maxBonus)){maxBonus=!maxBonus;view.maxBonus=maxBonus;saveSettings();}
                 else message("このROMは作成ボーナス最大に対応していません");
             }
-            else if(row==4&&adjust==0)pickSpellCharacter();
+            else if(row==4&&adjust==0&&view.dq3SkipMode<0)pickSpellCharacter();
             else if(row==7&&adjust==0)openItems();
             else if(row==12&&adjust==0&&view.rosterSupported)openRoster();
             else if(row>=8&&row<12&&adjust!=0){
@@ -464,7 +472,10 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             if(row==3)menu();
             else if(row==1||row==2){if(state(slot,row==2))menu();}
             else if(row==5)pickRom();else if(row==6)resetGame();
-            else if(row==9){view.supportMenu=true;view.menuRow=0;}
+            else if(row==9){
+                if(view.dq3SkipMode>=0&&core!=0)view.dq3Personality=NativeCore.dq3Personality(core,0);
+                view.supportMenu=true;view.menuRow=0;
+            }
         }
         view.slot=slot;view.swap=swap;view.swapXY=swapXY;view.skipLogo=skipLogo;view.speedHalf=speedHalf;view.invalidate();
     }

@@ -28,6 +28,8 @@ final class GameView extends View {
     int buttons,menuRow,slot=1,speedHalf=2,crtMode;
     boolean menu,swap,swapXY,skipLogo=true,mapMode;
     boolean supportMenu,rewardSupported,goldRewardSupported;
+    int dq3SkipMode=-1;
+    String dq3Personality;
     int effects,effectsSupported,gameOptions,gameOptionsSupported;
     private static final String[] RACES={"人間","エルフ","ドワーフ","ノーム","ホビット","フェアリー","ドラコン","ラウルフ","ムーク","リズマン"};
     private static final String[] JOBS={"戦士","魔法使い","僧侶","盗賊","ビショップ","サムライ","ロード","ニンジャ","アルケミスト","バード","レインジャー","バルキリー"};
@@ -49,6 +51,7 @@ final class GameView extends View {
     int browserRow;
     private RectF menuBox;
     int supportRowCount(){
+        if(dq3SkipMode>=0)return 5;
         return gameOptionsSupported==0?(rosterSupported?13:12):3+Integer.bitCount(gameOptionsSupported);
     }
     int gameOptionBit(int row){
@@ -61,6 +64,11 @@ final class GameView extends View {
         rows[0]="戻る";
         rows[1]="獲得経験値   "+(rewardSupported?"‹ ×"+experienceMultiplier+" ›":"対象外");
         rows[2]="獲得お金   "+(goldRewardSupported?"‹ ×"+goldMultiplier+" ›":"対象外");
+        if(dq3SkipMode>=0){
+            rows[3]="性格診断スキップ   ‹ "+(dq3SkipMode==1?"ON":"OFF")+" ›";
+            rows[4]="勇者の性格   "+(dq3Personality==null?"冒険中に変更可":"‹ "+dq3Personality+" ›");
+            return rows;
+        }
         if(gameOptionsSupported!=0){
             String[] names=gameOptionsSupported==31?
                 new String[]{"仲間加入率アップ","ドロップ確率アップ","装備制限解除","アイテム非消費","仲間モンスターのレベル上限99"}:
@@ -307,7 +315,7 @@ final class GameView extends View {
             int row=(int)((event.getY()-rowTop)/rowHeight);
             String[] items=browserItems!=null?browserItems:rosterNames!=null?rosterNames:spellCharacters;
             if(event.getY()>=rowTop&&row>=0&&row<(items!=null?7:characterMenu?characterRowCount():supportMenu?supportRowCount():MENU_ROWS)) {
-                int adjust=items==null&&(characterMenu?row>=2:supportMenu?(gameOptionsSupported!=0?row>=1:(row>=1&&row<=3)||row==5||row==6||(row>=8&&row<12)):(row==0||row==4||row==7||row==8||row==10))?(event.getX()<menuBox.centerX()?-1:1):0;
+                int adjust=items==null&&(characterMenu?row>=2:supportMenu?(dq3SkipMode>=0||gameOptionsSupported!=0?row>=1:(row>=1&&row<=3)||row==5||row==6||(row>=8&&row<12)):(row==0||row==4||row==7||row==8||row==10))?(event.getX()<menuBox.centerX()?-1:1):0;
                 int selected=browserItems!=null?browserRow:rosterNames!=null?rosterRow:spellRow,index=items==null?row:(selected/7)*7+row;
                 if(items==null||index<items.length)actions.menuItem(index,adjust);blocked=true;
             }

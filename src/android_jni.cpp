@@ -156,7 +156,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_jp_gbwiz_NativeCore_openConfigured(JNIEn
                        reinterpret_cast<uint8_t*>(save.data()),save.size())))
                     throw std::runtime_error("通常セーブのサイズが一致しません");
             }
-            if(skipLogo&&session->wizardry)session->nesTurbo->skipBootLogo();
+            if(skipLogo)session->nesTurbo->skipBootLogo();
             return reinterpret_cast<jlong>(session.release());
         }
         if(useProfile)session->profile=identifyGame(romData);
@@ -244,6 +244,27 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_jp_gbwiz_NativeCore_battery(JNIEnv*
         }
         return array(env,s.core->savedata_ptr(),s.core->savedata_size());
     } catch(const std::exception& e) {error(env,e.what());return nullptr;}
+}
+extern "C" JNIEXPORT jint JNICALL Java_jp_gbwiz_NativeCore_dq3SkipMode(JNIEnv*,jclass,jlong h,jint mode) {
+    auto& s=get(h);
+    auto& personality=s.turbo.personality();
+    if(!s.core||!personality.supported())return -1;
+    if(mode>=0)personality.enable(mode!=0);
+    return personality.enabled()?1:0;
+}
+extern "C" JNIEXPORT jstring JNICALL Java_jp_gbwiz_NativeCore_dq3Personality(JNIEnv* env,jclass,jlong h,jint direction) {
+    auto& s=get(h);
+    if(!s.core)return nullptr;
+    auto& personality=s.turbo.personality();
+    int index=personality.current(*s.core);
+    if(index<0)return nullptr;
+    if(direction!=0){
+        index=(index+Dq3Personality::count+(direction>0?1:-1))%Dq3Personality::count;
+        if(!personality.set(*s.core,index))return nullptr;
+    }
+    const std::wstring name=Dq3Personality::names[index];
+    const std::vector<jchar> text(name.begin(),name.end());
+    return env->NewString(text.data(),text.size());
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_jp_gbwiz_NativeCore_exploration(JNIEnv* env,jclass,jlong h) {
     const auto& s=get(h);
