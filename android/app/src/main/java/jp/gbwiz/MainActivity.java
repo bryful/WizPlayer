@@ -98,7 +98,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             destination.write(path,data);
         },text->runOnUiThread(()->message(text)));
         String saved=getPreferences(0).getString("save_tree",null);
-        if(saved!=null) try { store=new DocumentStore(getContentResolver(),Uri.parse(saved)); loadSettings(); }
+        if(saved!=null) try {
+            Uri uri=Uri.parse(saved);
+            boolean writable=getContentResolver().getPersistedUriPermissions().stream()
+                .anyMatch(permission->uri.equals(permission.getUri())&&permission.isReadPermission()&&permission.isWritePermission());
+            if(!writable)throw new IOException("保存フォルダの読み書き権限がありません");
+            store=new DocumentStore(getContentResolver(),uri);
+            loadSettings();
+        }
         catch(Exception e) { store=null; message("保存フォルダを選び直してください"); }
         try {
             int size=AudioTrack.getMinBufferSize(32768,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
@@ -281,9 +288,8 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             if(request==FOLDER) {
                 boolean readGranted=(intent.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0;
                 boolean writeGranted=(intent.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0;
-                if(readGranted&&writeGranted)getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                else if(readGranted)getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                else if(writeGranted)getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if(!readGranted||!writeGranted)throw new IOException("読み書きできる保存フォルダを選んでください");
+                getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 DocumentStore candidate=new DocumentStore(getContentResolver(),uri);
                 candidate.read("settings.ini"); store=candidate;
                 getPreferences(0).edit().putString("save_tree",uri.toString()).apply(); loadSettings(); pickRom();
@@ -741,8 +747,13 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 lastFrame+=framePeriod;
             }
             view.frame(pixels);
-            long time=SystemClock.elapsedRealtime(); if(time-lastSave>10000) {lastSave=time;saveBattery();}
-        } catch(Exception e) {message("動作を停止しました: "+e.getMessage()); menu();}
+        } catch(Exception e) {message("動作を停止しました: "+e.getMessage()); menu();return;}
+        long time=SystemClock.elapsedRealtime();
+        if(time-lastSave>10000) {
+            lastSave=time;
+            try{saveBattery();}
+            catch(Exception e){message("共有フォルダーへの保存に失敗: "+e.getMessage());}
+        }
     }
     @Override public void onBackPressed() {if(itemsOpen||mapOpen||view.browserItems!=null||view.supportMenu)navigate(2);else menu();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&view!=null){itemTrigger=false;clearInput();}}

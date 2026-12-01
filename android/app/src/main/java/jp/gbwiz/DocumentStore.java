@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.webkit.MimeTypeMap;
 import java.io.*;
 import java.util.*;
 
@@ -51,6 +52,23 @@ final class DocumentStore {
         }
         return null;
     }
+    private Uri findFile(Uri parent,String name) throws IOException {
+        Uri found=find(parent,name);
+        if(found!=null||!"com.android.externalstorage.documents".equals(tree.getAuthority()))return found;
+        // ExternalStorageProvider uses a volume ID followed by the relative path.
+        String parentId=DocumentsContract.getDocumentId(parent);
+        String childId=parentId+(parentId.endsWith(":")?"":"/")+name;
+        Uri child=DocumentsContract.buildDocumentUriUsingTree(tree,childId);
+        try(Cursor cursor=resolver.query(child,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE},null,null,null)) {
+            if(cursor!=null&&cursor.moveToFirst()&&name.equals(cursor.getString(0))&&
+                    !DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1)))return child;
+        } catch(IllegalArgumentException missingDocument) {
+            // The provider rejects the tree URI for a child that does not exist yet.
+            return null;
+        }
+        return null;
+    }
     static byte[] read(ContentResolver resolver,Uri uri,int limit) throws IOException {
         try(InputStream input=resolver.openInputStream(uri); ByteArrayOutputStream output=new ByteArrayOutputStream()) {
             if(input==null) throw new IOException("ファイルを開けません");
@@ -63,18 +81,33 @@ final class DocumentStore {
         }
     }
     byte[] read(String name) throws IOException {
-        Uri uri=find(target(name),name);
+        Uri uri=findFile(target(name),name);
         // Read older flat saves without deleting or silently renaming them.
-        if(uri==null&&!target(name).equals(root))uri=find(root,name);
-        if(uri==null&&!legacyRoot.equals(root))uri=find(legacyRoot,name);
+        if(uri==null&&!target(name).equals(root))uri=findFile(root,name);
+        if(uri==null&&!legacyRoot.equals(root))uri=findFile(legacyRoot,name);
         return uri==null?null:read(resolver,uri,16*1024*1024);
     }
     private void put(String name,byte[] data) throws IOException {
-        Uri uri=find(target(name),name);
-        if(uri==null) uri=DocumentsContract.createDocument(resolver,
-            target(name),
-            "application/octet-stream",name);
-        if(uri==null) throw new IOException("保存ファイルを作成できません");
+        Uri parent=target(name);
+        Uri uri=findFile(parent,name);
+        if(uri==null) {
+            String extension=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+            String mimeType=MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+            uri=DocumentsContract.createDocument(resolver,parent,
+                mimeType==null?"application/octet-stream":mimeType,name);
+            if(uri==null)throw new IOException("保存ファイルを作成できません");
+            // A provider may append an extension or a counter to the requested name.
+            try {
+                if(!uri.equals(findFile(parent,name)))throw new IOException("指定名で保存ファイルを作成できません");
+            } catch(IOException|RuntimeException failure) {
+                try {
+                    DocumentsContract.deleteDocument(resolver,uri);
+                } catch(IOException|RuntimeException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+                throw failure;
+            }
+        }
         try(OutputStream output=resolver.openOutputStream(uri,"wt")) {
             if(output==null) throw new IOException("保存ファイルを開けません");
             output.write(data); output.flush();
@@ -101,8 +134,10 @@ final class DocumentStore {
         }
         result.sort((a,b)->a.name.compareToIgnoreCase(b.name));return result;
     }
-    void write(String name,byte[] data) throws IOException {
-        byte[] previous=read(name);
+    synchronized void write(String name,byte[] data) throws IOException {
+        Uri current=findFile(target(name),name);
+        byte[] previous=current==null?read(name):read(resolver,current,16*1024*1024);
+        if(current!=null&&Arrays.equals(previous,data))return;
         if(previous!=null) put(name+".bak",previous);
         try { put(name,data); }
         catch(IOException failure) {
