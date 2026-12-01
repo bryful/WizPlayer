@@ -63,7 +63,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 else if(key==10)state(1,false);else if(key==11)state(1,true);else if(key==12)resetGame();else if(key==13)openMap();else if(key==14)openItems();
             }
             public void itemTap(int x,int y){if(itemsOpen)handleItemInput(0,x,y);}
-            public void menuItem(int row,int adjust){if(view.browserItems!=null){view.browserRow=row;activateRom();}else if(view.rosterNames!=null){view.rosterRow=row;confirmRoster();}else if(view.spellCharacters!=null){view.spellRow=row;selectCharacter();}else{view.menuRow=row;activateMenu(adjust);}}
+            public void menuItem(int row,int adjust){if(view.destinations!=null){view.destinationRow=row;travelFf2();}else if(view.browserItems!=null){view.browserRow=row;activateRom();}else if(view.rosterNames!=null){view.rosterRow=row;confirmRoster();}else if(view.spellCharacters!=null){view.spellRow=row;selectCharacter();}else{view.menuRow=row;activateMenu(adjust);}}
         });
         int noticeHeight=Math.round(44*getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams gameParams=new FrameLayout.LayoutParams(-1,-1);
@@ -243,6 +243,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             NativeCore.goldRewardsSupported(next)?chosen.goldMultiplier():1);
         view.rewardSupported=NativeCore.rewardsSupported(next);view.goldRewardSupported=NativeCore.goldRewardsSupported(next);
         view.dq3SkipMode=NativeCore.dq3SkipMode(next,-1);view.dq3Personality=null;
+        view.sfcDq3PersonalitySupported=NativeCore.sfcDq3PersonalitySupported(next);
         NativeCore.setMaxBonus(next,chosen.maxBonus());view.bonusSupported=NativeCore.maxBonusSupported(next);
         NativeCore.setNoMpCost(next,chosen.noMpCost());view.mpSupported=NativeCore.mpSupported(next);
         NativeCore.setMixedParty(next,chosen.mixedParty());view.partySupported=NativeCore.partySupported(next);
@@ -361,8 +362,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
     private void saveBattery() throws IOException {
         if(core!=0&&store!=null){
-            byte[] data=NativeCore.battery(core);
-            if(data.length>0)saveQueue.write(stem+".sav",data);
+            queueBattery();
             byte[] exploration=NativeCore.exploration(core);
             if(exploration!=null)saveQueue.write(stem+".map",exploration);
             byte[] turboFile=NativeCore.turboFile(core);
@@ -373,6 +373,10 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 savedTurboFile=turboFile;
             }
         }
+    }
+    private void queueBattery() throws IOException {
+        byte[] data=NativeCore.battery(core);
+        if(data.length>0)saveQueue.write(stem+".sav",data);
     }
     private void menu() {
         if(picking)return;
@@ -408,9 +412,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             else if(view.dq3SkipMode>=0&&row==3&&core!=0){
                 view.dq3SkipMode=NativeCore.dq3SkipMode(core,1-view.dq3SkipMode);
             }
-            else if(view.dq3SkipMode>=0&&row==4&&adjust!=0&&core!=0){
-                view.dq3Personality=NativeCore.dq3Personality(core,adjust);
-                if(view.dq3Personality==null)message("勇者の性格は冒険中に変更できます");
+            else if(row==view.dq3PersonalityRow()&&core!=0){
+                if(adjust!=0){
+                    view.dq3Personality=NativeCore.dq3Personality(core,adjust);
+                    if(view.dq3Personality==null)message("勇者の性格は冒険中に変更できます");
+                }
             }
             else if(view.gameOptionsSupported!=0&&row>=3){
                 int bit=view.gameOptionBit(row);
@@ -473,7 +479,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             else if(row==1||row==2){if(state(slot,row==2))menu();}
             else if(row==5)pickRom();else if(row==6)resetGame();
             else if(row==9){
-                if(view.dq3SkipMode>=0&&core!=0)view.dq3Personality=NativeCore.dq3Personality(core,0);
+                if(view.dq3PersonalityRow()>=0&&core!=0)view.dq3Personality=NativeCore.dq3Personality(core,0);
                 view.supportMenu=true;view.menuRow=0;
             }
         }
@@ -500,7 +506,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         menuOpen=false;view.menu=false;itemsOpen=true;refreshItems();
     }
     private void closeMap(){
+        if(view.destinations!=null){
+            view.destinations=null;mapOpen=false;silence();view.invalidate();return;
+        }
         if(core!=0&&mapOpen){NativeCore.closeMap(core);mapOpen=false;refreshMap();silence();}
+    }
+    private void travelFf2(){
+        if(NativeCore.ff2Travel(core,view.destinationRow))closeMap();
+        else message("現在の状態では移動できません");
     }
     private void refreshMap(){
         view.mapMode=mapOpen;
@@ -513,13 +526,25 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         if(itemsOpen)return;
         if(core==0||picking)return;
         if(mapOpen){closeMap();return;}
-        if(!NativeCore.openMap(core)){message("現在の状態ではマップを表示できません");return;}
+        String[] destinations=NativeCore.ff2Destinations(core);
+        if(destinations==null&&!NativeCore.openMap(core)){message("現在の状態ではマップを表示できません");return;}
         menuOpen=false;view.menu=false;view.spellCharacters=null;view.rosterNames=null;view.characterMenu=false;view.browserItems=null;
-        mapOpen=true;silence();refreshMap();
+        mapOpen=true;silence();
+        if(destinations!=null){
+            view.destinations=destinations;view.destinationRow=0;view.invalidate();
+        }else refreshMap();
 
     }
     private void navigate(int bit){
         if(itemsOpen){handleItemInput(bit,-1,-1);return;}
+        if(view.destinations!=null){
+            int count=view.destinations.length;
+            if((bit&64)!=0)view.destinationRow=(view.destinationRow+count-1)%count;
+            else if((bit&128)!=0)view.destinationRow=(view.destinationRow+1)%count;
+            else if((bit&1)!=0)travelFf2();
+            else if((bit&2)!=0)closeMap();
+            view.invalidate();return;
+        }
         if(mapOpen){
             try{
                 if(NativeCore.mapKey(core,bit)){
@@ -639,18 +664,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
     private void applySpells(){
         if(core==0||selectedCharacter<0)return;
-        try{flush();}catch(Exception e){message("通常セーブの保存に失敗したため適用を中止しました");return;}
         if(!NativeCore.learnSpells(core,selectedCharacter)){message("戦闘中やデータ更新中は適用できません。キャラクターの操作を終えてから選び直してください");return;}
-        try{flush();}
-        catch(Exception e){message("適用済みですが通常セーブを保存できません。再度保存してください");}
+        saveCharacterEdit();
     }
     private void applyAlignment(int alignment){
         if(core==0||selectedCharacter<0)return;
-        try{flush();}catch(Exception e){message("通常セーブの保存に失敗したため適用を中止しました");return;}
         if(!NativeCore.setAlignment(core,selectedCharacter,alignment)){message("未対応版・戦闘中・データ更新中は属性を変更できません。操作を終えてから選び直してください");return;}
         view.characterAlignment=NativeCore.alignment(core,selectedCharacter);
-        try{flush();}
-        catch(Exception e){message("変更済みですが通常セーブを保存できません。再度保存してください");}
+        saveCharacterEdit();
     }
     private void adjustCharacterTrait(boolean race,int direction){
         if(core==0||selectedCharacter<0)return;
@@ -658,13 +679,15 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         int count=race?view.characterRaceCount:view.characterJobCount;
         if(current<0||count==0)return;
         int next=(current+(direction>0?1:count-1))%count;
-        try{flush();}catch(Exception e){message("通常セーブの保存に失敗したため適用を中止しました");return;}
         if(!NativeCore.setCharacterTrait(core,selectedCharacter,race,next)){
             message("戦闘中やデータ更新中は変更できません。操作を終えてから選び直してください");
             return;
         }
         if(race)view.characterRace=next;else view.characterJob=next;
-        try{flush();}
+        saveCharacterEdit();
+    }
+    private void saveCharacterEdit(){
+        try{queueBattery();}
         catch(Exception e){message("変更済みですが通常セーブを保存できません。再度保存してください");}
     }
     private static int intSetting(Properties options,String key,int fallback){

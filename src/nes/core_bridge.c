@@ -23,6 +23,87 @@ static void ff_audio_apu(Emulator*,uint16_t,uint8_t,void*);
 #include "battle_rewards.inc"
 #include "wizardry_assists.inc"
 
+/* FC world-map tiles next to each entrance or event. Coordinates are in
+ * player tiles; $27/$28 instead store the top-left of the scrolling view. */
+static const struct { const char* name; uint8_t x,y; bool snow; } ff2_destinations[]={
+    {"アルテアの町",91,116},
+    {"ガテアの村",78,87},
+    {"フィンの町",70,77},
+    {"フィン城",71,76},
+    {"パルムの町",111,98},
+    {"ポフトの町",148,60},
+    {"サラマンドの町",124,33},
+    {"セミテの滝",107,44},
+    {"バフスクの町",173,58},
+    {"バフスクの洞窟（出口側）",171,53},
+    {"雪原の洞窟",177,15,true},
+    {"カシュオーン城",199,109},
+    {"チョコボの森",199,123},
+    {"大戦艦（停泊地）",232,238},
+    {"ディスト城",218,44},
+    {"ディストの洞窟",213,29},
+    {"闘技場",229,179},
+    {"反乱軍のキャンプ",70,88},
+    {"ミシディアの町",41,168},
+    {"南の島の洞窟",120,232},
+    {"ミシディアの洞窟",50,184},
+    {"リバイアサン（海峡）",58,132},
+    {"ミシディアの塔",53,124},
+    {"竜巻",74,74},
+    {"パラメキア城",233,174},
+    {"ジェイド（パンデモニウム方面）",160,144},
+};
+
+const char* wiiz_core_ff2_destination(unsigned index) {
+    return index<sizeof(ff2_destinations)/sizeof(*ff2_destinations)?ff2_destinations[index].name:NULL;
+}
+
+int wiiz_core_ff2_on_field(WiizCore* core) {
+    if(!core||core->reward_profile!=122)return 0;
+    const Emulator* e=core->e;
+    if(e->ci.mapper!=2||e->ci.prg8k_banks!=32||e->s.c.ram[0x2d]&1||e->s.c.ram[0x6c])return 0;
+    const unsigned pc=e->s.c.PC.val;
+    if(pc>=0xc0c9&&pc<=0xc158)return 1;
+    // The overworld's vblank wait has a distinctive return address.
+    // During NMI, the hardware pushes three more bytes above it.
+    const unsigned sp=e->s.c.S;
+    const uint8_t* stack=e->s.c.ram+0x100;
+    return (sp==0xfd||sp==0xfa)&&stack[0xfe]==0xcb&&stack[0xff]==0xc0;
+}
+
+int wiiz_core_ff2_travel(WiizCore* core,unsigned index) {
+    if(!wiiz_core_ff2_destination(index)||!wiiz_core_ff2_on_field(core))return 0;
+    Emulator* e=core->e;
+    uint8_t* ram=e->s.c.ram;
+    uint8_t* save=e->s.c.prg_ram;
+    // Confirm the supported world-map loop and reload entry before redirecting.
+    const uint8_t* fixed=e->ci.prg_data+0x3c000;
+    if(memcmp(fixed+0xc9,"\x20\x00\xfe\xa9\x02",5)||
+       memcmp(fixed+0x8bc,"\x20\x32\xc8\xa9\x01",5))return 0;
+    core->buttons=0;
+    // Let the vblank handler finish before replacing a world-loop instruction.
+    for(unsigned steps=0;e->s.c.bits||e->s.c.PC.val!=0xc0c9;++steps) {
+        if(steps==180000||(emulator_step(e)&EMULATOR_EVENT_INVALID_OPCODE))return 0;
+    }
+    if(ram[0x6c]||(ram[0x44]&0xa0))return 0;
+    if(ram[0x46]==4&&save[3]==0x10) {
+        // Leave the ship at the current position when transferring to land.
+        save[1]=(uint8_t)(ram[0x27]+7);
+        save[2]=(uint8_t)(ram[0x28]+7);
+    }
+    if(ram[0x46]!=8) {
+        const bool snowcraft=ff2_destinations[index].snow&&(save[0x1a]&0x20);
+        ram[0x46]=snowcraft?2:1;
+        if(snowcraft)save[0x19]=0x58;
+    }
+    ram[0x42]=ram[0x46];
+    ram[0x27]=(uint8_t)(ff2_destinations[index].x-7);
+    ram[0x28]=(uint8_t)(ff2_destinations[index].y-7);
+    ram[0x34]=ram[0x35]=ram[0x36]=ram[0x47]=0;
+    e->s.c.PC.val=0xc8bc;
+    return 1;
+}
+
 static bool reward_only_write(Emulator* e,uint16_t addr,uint8_t value,void* userdata)
 {
     (void)e;
@@ -545,6 +626,20 @@ static bool wizardry_write(Emulator* e, uint16_t addr, uint8_t value, void* user
     if((profile==1 && addr==0x279 && pc==0xd2d9) ||
        (profile>1 && bank==13 && addr==0xbf && (pc&0x1fff)==(profile==2?0x00ca:0x05dc)))
         wiiz_core_map_record_position(core);
+    if(profile==3 && bank==13 && e->s.c.ram[0x35]==0 &&
+       ((pc==0xa5dc && addr==0xbf) || (pc==0xa766 && addr==0x75)) &&
+       wiiz_core_wizardry_assists_supported(core)) {
+        // Both paths expect window 0 beneath the party panel. Rebuild it
+        // before the original camp redraw or dungeon input handler uses it.
+        e->s.c.ram[0x80]=0;
+        e->s.c.ram[0x35]=1;
+        if(pc==0xa5dc && !e->s.c.prg_ram[0xd98]) {
+            // Use the game's own party redraw, as when START shows the panel.
+            e->s.c.ram[0x100+e->s.c.S--]=(uint8_t)((pc-1)>>8);
+            e->s.c.ram[0x100+e->s.c.S--]=(uint8_t)(pc-1);
+            e->s.c.PC.val=0xaa0d;
+        }
+    }
     if(addr>=0x600 && addr<=(profile==1?0x602:0x603)) {
         const bool driver=profile==1 ? pc>=0x8000 && pc<0xc000 && bank/2==2 : bank==5;
         if(!driver) {

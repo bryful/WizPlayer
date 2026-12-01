@@ -13,6 +13,7 @@
 #include "nes/wizardry.h"
 #ifdef WIZPLAYER_SFC
 #include "sfc/core.h"
+#include "sfc/dq3_personality.h"
 #endif
 #include <algorithm>
 #include <array>
@@ -105,15 +106,13 @@ jobjectArray consoleItemLines(JNIEnv* env,const Session& s) {
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_hasBuiltInBugFix(JNIEnv* env,jclass,jbyteArray rom) {
     try {
-        return !builtInBugFix(bytes(env,rom)).empty();
+        return hasBuiltInBugFix(bytes(env,rom));
     }catch(const std::exception& e){error(env,e.what());return false;}
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_jp_gbwiz_NativeCore_applyBuiltInBugFix(JNIEnv* env,jclass,jbyteArray rom) {
     try {
         auto data=bytes(env,rom);
-        const auto patch=builtInBugFix(data);
-        if(patch.empty())throw std::runtime_error("対応する内蔵パッチがありません");
-        applyIpsPatch(data,patch);
+        applyBuiltInBugFix(data);
         return array(env,data.data(),data.size());
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
@@ -247,13 +246,42 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_jp_gbwiz_NativeCore_battery(JNIEnv*
 }
 extern "C" JNIEXPORT jint JNICALL Java_jp_gbwiz_NativeCore_dq3SkipMode(JNIEnv*,jclass,jlong h,jint mode) {
     auto& s=get(h);
+#ifdef WIZPLAYER_SFC
+    if(s.sfc) {
+        if(!s.sfc->dq3IntroSupported())return -1;
+        if(mode>=0)s.sfc->setDq3IntroSkip(mode!=0);
+        return s.sfc->dq3IntroSkipEnabled()?1:0;
+    }
+#endif
     auto& personality=s.turbo.personality();
     if(!s.core||!personality.supported())return -1;
     if(mode>=0)personality.enable(mode!=0);
     return personality.enabled()?1:0;
 }
+extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_sfcDq3PersonalitySupported(JNIEnv*,jclass,jlong h) {
+#ifdef WIZPLAYER_SFC
+    auto& s=get(h);
+    return s.sfc&&s.sfc->dq3PersonalitySupported();
+#else
+    return false;
+#endif
+}
 extern "C" JNIEXPORT jstring JNICALL Java_jp_gbwiz_NativeCore_dq3Personality(JNIEnv* env,jclass,jlong h,jint direction) {
     auto& s=get(h);
+#ifdef WIZPLAYER_SFC
+    if(s.sfc) {
+        int index=s.sfc->dq3Personality();
+        if(index<0)return nullptr;
+        if(direction!=0) {
+            constexpr auto count=sfcDq3::personalityCount;
+            index=1+(index-1+count+(direction>0?1:-1))%count;
+            if(!s.sfc->setDq3Personality(index))return nullptr;
+        }
+        const std::wstring name=sfcDq3::personalityNames[index];
+        const std::vector<jchar> text(name.begin(),name.end());
+        return env->NewString(text.data(),text.size());
+    }
+#endif
     if(!s.core)return nullptr;
     auto& personality=s.turbo.personality();
     int index=personality.current(*s.core);
@@ -399,7 +427,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_setMaxBonus(JNIEn
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_mpSupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
 #ifdef WIZPLAYER_SFC
-    if(s.sfc)return s.sfc->assistsSupported();
+    if(s.sfc)return s.sfc->mpCostSupported();
 #endif
     if(s.nes)return wiiz_core_wizardry_assists_supported(s.nes.get());
     return s.turbo.mp().supported();
@@ -423,7 +451,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_noMpCost(JNIEnv*,
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_partySupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
 #ifdef WIZPLAYER_SFC
-    if(s.sfc)return s.sfc->assistsSupported();
+    if(s.sfc)return s.sfc->mixedPartySupported();
 #endif
     if(s.nes)return wiiz_core_wizardry_assists_supported(s.nes.get());
     return s.turbo.party().supported();
@@ -615,6 +643,28 @@ extern "C" JNIEXPORT void JNICALL Java_jp_gbwiz_NativeCore_reset(JNIEnv* env,jcl
     }catch(const std::exception& e){error(env,e.what());}
 }
 extern "C" JNIEXPORT void JNICALL Java_jp_gbwiz_NativeCore_close(JNIEnv*,jclass,jlong h) { delete reinterpret_cast<Session*>(h); }
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_jp_gbwiz_NativeCore_ff2Destinations(JNIEnv* env,jclass,jlong h){
+    auto& s=get(h);
+    if(!wiiz_core_ff2_on_field(s.nes.get()))return nullptr;
+    unsigned count=0;
+    while(wiiz_core_ff2_destination(count))++count;
+    auto stringClass=env->FindClass("java/lang/String");
+    if(!stringClass)return nullptr;
+    auto result=env->NewObjectArray(count,stringClass,nullptr);
+    if(!result)return nullptr;
+    for(unsigned i=0;i<count;++i) {
+        auto name=env->NewStringUTF(wiiz_core_ff2_destination(i));
+        if(!name)return nullptr;
+        env->SetObjectArrayElement(result,i,name);
+        env->DeleteLocalRef(name);
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_ff2Travel(JNIEnv*,jclass,jlong h,jint index){
+    return wiiz_core_ff2_travel(get(h).nes.get(),index);
+}
 
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_openMap(JNIEnv*,jclass,jlong h){
     auto& s=get(h);

@@ -27,6 +27,8 @@ class SfcCore {
     };
     std::array<InputPulse,12> inputPulses{};
     bool renderVideo = true;
+    bool wizardryAudioProfile = false;
+    bool continuousDirectionalInput = false;
     void applySpeed();
     void clearInputPulses();
 #endif
@@ -43,16 +45,30 @@ class SfcCore {
     int mapPage=0,mapX=0,mapY=0;
     bool mapOpen=false;
     bool itemProfile=false;
-    enum class RewardProfile : unsigned { None, WizardryV, DragonQuestV };
+    enum class RewardProfile : unsigned { None, WizardryV, DragonQuestV, DragonQuestIII, Wizardry123 };
     RewardProfile rewardProfile=RewardProfile::None;
     unsigned experienceFactor=1,goldFactor=1;
     unsigned effects=0;
     unsigned dqOptions=0;
     bool dqOptionProfile=false;
     bool assistProfile=false;
+    bool wizardry123LogoProfile=false;
+    bool wizardry123MixedPartyProfile=false;
+    bool wizardry123MpProfile=false;
+    bool wizardry123CharacterProfile=false;
+    bool wizardry123InventoryProfile=false;
+    bool dq3PersonalityProfile=false;
+    bool dq3IntroProfile=false;
+    bool dq3SkipIntro=false;
     bool maxBonus=false,mixedParty=false,skipLogo=false,noMpCost=false;
     WiizItemTransfer editInventory(unsigned from,unsigned item,unsigned to,WiizItemAction action);
+    WiizItemTransfer editWizardry123Inventory(unsigned from,unsigned item,unsigned to,WiizItemAction action);
+    std::vector<WizardryPartyMember> wizardry123Items()const;
+    bool canEditWizardry123Items()const;
     const uint8_t* characterRecord(unsigned slot)const;
+    const uint8_t* wizardry123Record(unsigned slot)const;
+    uint8_t* wizardry123SavedCharacter(unsigned slot)const;
+    void writeWizardry123Record(unsigned slot,std::array<uint8_t,128>& record);
     bool updateCharacterRecord(unsigned slot,std::array<uint8_t,128>& record);
     bool setIdentityField(unsigned slot,unsigned value,unsigned shift,unsigned mask,unsigned limit);
 #endif
@@ -77,10 +93,19 @@ public:
     bool rewardsSupported()const{return rewardProfile!=RewardProfile::None;}
     bool setRewards(unsigned experience,unsigned gold);
     bool assistsSupported()const{return assistProfile;}
+    bool mixedPartySupported()const{return assistProfile||wizardry123MixedPartyProfile;}
+    bool mpCostSupported()const{return assistProfile||wizardry123MpProfile;}
     bool noMpCostEnabled()const{return noMpCost;}
     bool setMaxBonus(bool enabled);
     bool setMixedParty(bool enabled);
     bool setSkipLogo(bool enabled);
+    bool skipLogoSupported()const{return assistProfile||wizardry123LogoProfile;}
+    bool dq3PersonalitySupported()const{return dq3PersonalityProfile;}
+    bool dq3IntroSupported()const{return dq3IntroProfile;}
+    bool dq3IntroSkipEnabled()const{return dq3SkipIntro;}
+    bool setDq3IntroSkip(bool enabled);
+    int dq3Personality()const;
+    bool setDq3Personality(int personality);
     bool setNoMpCost(bool enabled);
     bool setEffects(unsigned mask);
     unsigned gameOptionsSupported()const{return dqOptionProfile?31:0;}
@@ -96,7 +121,7 @@ public:
     bool mapKey(unsigned bits);
     bool moveMap();
     std::vector<uint32_t> mapFrame()const;
-    bool characterEditorSupported()const{return itemProfile;}
+    bool characterEditorSupported()const{return itemProfile||wizardry123CharacterProfile;}
     bool canEditCharacters()const;
     std::array<std::string,20> characterNames()const;
     int alignment(unsigned slot)const;

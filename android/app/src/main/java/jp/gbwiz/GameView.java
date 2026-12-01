@@ -29,6 +29,7 @@ final class GameView extends View {
     boolean menu,swap,swapXY,skipLogo=true,mapMode;
     boolean supportMenu,rewardSupported,goldRewardSupported;
     int dq3SkipMode=-1;
+    boolean sfcDq3PersonalitySupported;
     String dq3Personality;
     int effects,effectsSupported,gameOptions,gameOptionsSupported;
     private static final String[] RACES={"人間","エルフ","ドワーフ","ノーム","ホビット","フェアリー","ドラコン","ラウルフ","ムーク","リズマン"};
@@ -43,6 +44,8 @@ final class GameView extends View {
     int experienceMultiplier=1,goldMultiplier=1;
     String navigationHint="上下:選択  左右:変更  A:決定  B:戻る";
     String[] browserItems;
+    String[] destinations;
+    int destinationRow;
     String[] rosterNames;
     boolean rosterSupported;
     int rosterRow,rosterFrom=-1;
@@ -52,7 +55,12 @@ final class GameView extends View {
     private RectF menuBox;
     int supportRowCount(){
         if(dq3SkipMode>=0)return 5;
+        if(sfcDq3PersonalitySupported)return 4;
         return gameOptionsSupported==0?(rosterSupported?13:12):3+Integer.bitCount(gameOptionsSupported);
+    }
+    int dq3PersonalityRow(){
+        if(dq3SkipMode>=0)return 4;
+        return sfcDq3PersonalitySupported?3:-1;
     }
     int gameOptionBit(int row){
         int options=gameOptionsSupported;
@@ -64,9 +72,10 @@ final class GameView extends View {
         rows[0]="戻る";
         rows[1]="獲得経験値   "+(rewardSupported?"‹ ×"+experienceMultiplier+" ›":"対象外");
         rows[2]="獲得お金   "+(goldRewardSupported?"‹ ×"+goldMultiplier+" ›":"対象外");
-        if(dq3SkipMode>=0){
-            rows[3]="性格診断スキップ   ‹ "+(dq3SkipMode==1?"ON":"OFF")+" ›";
-            rows[4]="勇者の性格   "+(dq3Personality==null?"冒険中に変更可":"‹ "+dq3Personality+" ›");
+        int personalityRow=dq3PersonalityRow();
+        if(personalityRow>=0){
+            if(dq3SkipMode>=0)rows[3]="性格診断スキップ   ‹ "+(dq3SkipMode==1?"ON":"OFF")+" ›";
+            rows[personalityRow]="勇者の性格   "+(dq3Personality==null?"冒険中に変更可":"‹ "+dq3Personality+" ›");
             return rows;
         }
         if(gameOptionsSupported!=0){
@@ -229,7 +238,7 @@ final class GameView extends View {
             String region=mapRegion>0?"-"+mapRegion:"";
             text(canvas,"マップ B"+mapFloor+region,heading,0xffe0e6ee,.65f);
         }
-        if(menu||browserItems!=null||spellCharacters!=null)drawMenu(canvas,screen);
+        if(menu||browserItems!=null||spellCharacters!=null||destinations!=null)drawMenu(canvas,screen);
         if(itemLines!=null){
             paint.setColor(Color.BLACK);canvas.drawRect(screen,paint);
             float sx=screen.width()/frame.getWidth(),sy=screen.height()/itemCanvasHeight();
@@ -279,13 +288,13 @@ final class GameView extends View {
         menuBox=new RectF(screen.left+screen.width()*.025f,screen.top+screen.height()*.035f,screen.right-screen.width()*.025f,screen.bottom-screen.height()*.035f);
         paint.setColor(0xff080c12);c.drawRect(menuBox,paint);
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setColor(0xffaab8c8);c.drawRect(menuBox,paint);paint.setStyle(Paint.Style.FILL);
-        String[] items=browserItems!=null?browserItems:rosterNames!=null?rosterRows():spellCharacters;
+        String[] items=destinations!=null?destinations:browserItems!=null?browserItems:rosterNames!=null?rosterRows():spellCharacters;
         int visibleRows=items!=null?7:characterMenu?characterRowCount():supportMenu?supportRowCount():MENU_ROWS;
         float header=menuBox.height()*.13f;rowHeight=menuBox.height()*.735f/visibleRows;rowTop=menuBox.top+header;
-        menuText(c,browserItems!=null?"ROM選択":rosterNames!=null?"名簿の並べ替え":spellCharacters!=null?"対象キャラクター選択":characterMenu?"キャラクター編集":supportMenu?"サポート":"機能メニュー",new RectF(menuBox.left,menuBox.top,menuBox.right,rowTop),0xfff0f2f5,header*.46f);
+        menuText(c,destinations!=null?"移動先":browserItems!=null?"ROM選択":rosterNames!=null?"名簿の並べ替え":spellCharacters!=null?"対象キャラクター選択":characterMenu?"キャラクター編集":supportMenu?"サポート":"機能メニュー",new RectF(menuBox.left,menuBox.top,menuBox.right,rowTop),0xfff0f2f5,header*.46f);
         String speed=speedHalf%2==0?Integer.toString(speedHalf/2):"1.5";
         String[] rows=items!=null?items:characterMenu?characterRows():supportMenu?supportRows():new String[]{"スロット   ‹  "+slot+" / 5  ›","ステート保存","ステート読込","再開","A / B 入替   ‹  "+(swap?"ON":"OFF")+"  ›","ROM選択","リセット","ロゴスキップ   ‹  "+(skipLogo?"ON":"OFF")+"  ›","速度   ‹  "+speed+"倍  ›  音声1倍","サポート","X / Y 入替   ‹  "+(swapXY?"ON":"OFF")+"  ›","ブラウン管   ‹  "+CRT_MODES[crtMode]+"  ›"};
-        int selected=browserItems!=null?browserRow:rosterNames!=null?rosterRow:spellCharacters!=null?spellRow:menuRow,first=items!=null?(selected/7)*7:0;
+        int selected=listSelection(),first=items!=null?(selected/7)*7:0;
         // Use the main menu's font size in every submenu. Row spacing may
         // grow for shorter lists, but font size never depends on row count,
         // label length, ROM capabilities or the selection marker.
@@ -295,9 +304,12 @@ final class GameView extends View {
             if(first+i==selected){paint.setColor(0xff2c3c51);c.drawRect(r,paint);}
             menuText(c,(first+i==selected?"›  ":"")+rows[first+i],r,first+i==selected?0xffffdc83:0xffe0e6ee,itemTextSize);
         }
-        String hint=rosterNames!=null?(rosterFrom>=0?"A:保存してタイトルへ  B:取消":"上下:選択  A:つかむ  B:戻る"):
+        String hint=destinations!=null?"上下:選択  A:移動  B:戻る":rosterNames!=null?(rosterFrom>=0?"A:保存してタイトルへ  B:取消":"上下:選択  A:つかむ  B:戻る"):
             spellCharacters!=null?"上下:選択  A:決定  B:戻る":characterMenu?"上下:選択  左右:変更  A:実行  B:戻る":navigationHint;
         menuText(c,hint,new RectF(menuBox.left,rowTop+visibleRows*rowHeight,menuBox.right,menuBox.bottom),0xffa7b4c5,menuBox.height()*.135f*.3f);
+    }
+    private int listSelection(){
+        return destinations!=null?destinationRow:browserItems!=null?browserRow:rosterNames!=null?rosterRow:spellCharacters!=null?spellRow:menuRow;
     }
     private int itemCanvasHeight(){return frame.getWidth()==256?240:frame.getHeight();}
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -311,12 +323,12 @@ final class GameView extends View {
         }
         if(type==MotionEvent.ACTION_UP||type==MotionEvent.ACTION_CANCEL) {blocked=false;active=buttons=0;invalidate();return true;}
         if(blocked)return true;
-        if((menu||browserItems!=null||spellCharacters!=null)&&type==MotionEvent.ACTION_DOWN&&menuBox!=null&&menuBox.contains(event.getX(),event.getY())) {
+        if((menu||browserItems!=null||spellCharacters!=null||destinations!=null)&&type==MotionEvent.ACTION_DOWN&&menuBox!=null&&menuBox.contains(event.getX(),event.getY())) {
             int row=(int)((event.getY()-rowTop)/rowHeight);
-            String[] items=browserItems!=null?browserItems:rosterNames!=null?rosterNames:spellCharacters;
+            String[] items=destinations!=null?destinations:browserItems!=null?browserItems:rosterNames!=null?rosterNames:spellCharacters;
             if(event.getY()>=rowTop&&row>=0&&row<(items!=null?7:characterMenu?characterRowCount():supportMenu?supportRowCount():MENU_ROWS)) {
-                int adjust=items==null&&(characterMenu?row>=2:supportMenu?(dq3SkipMode>=0||gameOptionsSupported!=0?row>=1:(row>=1&&row<=3)||row==5||row==6||(row>=8&&row<12)):(row==0||row==4||row==7||row==8||row==10))?(event.getX()<menuBox.centerX()?-1:1):0;
-                int selected=browserItems!=null?browserRow:rosterNames!=null?rosterRow:spellRow,index=items==null?row:(selected/7)*7+row;
+                int adjust=items==null&&(characterMenu?row>=2:supportMenu?(dq3PersonalityRow()>=0||gameOptionsSupported!=0?row>=1:(row>=1&&row<=3)||row==5||row==6||(row>=8&&row<12)):(row==0||row==4||row==7||row==8||row==10))?(event.getX()<menuBox.centerX()?-1:1):0;
+                int index=items==null?row:(listSelection()/7)*7+row;
                 if(items==null||index<items.length)actions.menuItem(index,adjust);blocked=true;
             }
             return true;

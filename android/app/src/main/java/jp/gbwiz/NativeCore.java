@@ -25,6 +25,7 @@ final class NativeCore {
     static native boolean goldRewardsSupported(long core);
     static native boolean setRewards(long core,int experience,int gold);
     static native int dq3SkipMode(long core,int mode);
+    static native boolean sfcDq3PersonalitySupported(long core);
     static native String dq3Personality(long core,int direction);
     static native boolean maxBonusSupported(long core);
     static native boolean setMaxBonus(long core,boolean enabled);
@@ -58,6 +59,8 @@ final class NativeCore {
     static native void reset(long core);
     static native int skippedFrames(long core);
     static native boolean openMap(long core);
+    static native String[] ff2Destinations(long core);
+    static native boolean ff2Travel(long core,int index);
     static native boolean mapIsOpen(long core);
     static native int mapFloor(long core);
     static native int mapRegion(long core);

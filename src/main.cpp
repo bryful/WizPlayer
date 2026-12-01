@@ -437,8 +437,7 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
                 selectedCharacter=spellCharacters[(offset+count+(pressed[Right]?1:count-1))%count];
             }
             else if((pressed[Confirm]&&characterRow==1)||(characterRow>=2&&(pressed[Left]||pressed[Right]))){
-                bool applied=false;
-                try{flush();const auto& target=selectedCharacter;
+                try{const auto& target=selectedCharacter;
                     auto next=[&](int current,int choices){return (current+(pressed[Right]?1:choices-1))%choices;};
                     bool success;
                     if(characterRow==1)success=spells.learn(*gb,target.slot);
@@ -450,9 +449,8 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
                         int current=spells.characterTrait(*gb,target.slot,trait);
                         success=current>=0&&spells.setCharacterTrait(*gb,target.slot,trait,next(current,spells.characterTraitCount(trait)));
                     }
-                    if(success){applied=true;flush();}
-                    else notice(L"戦闘中・データ更新中は実行できません。操作を終えてから選び直してください");
-                }catch(const std::exception& e){std::cerr<<e.what()<<"\n";notice(applied?L"変更は適用済みですが通常セーブを保存できません":L"通常セーブの保存に失敗したため適用を中止しました");}
+                    if(!success)notice(L"戦闘中・データ更新中は実行できません。操作を終えてから選び直してください");
+                }catch(const std::exception& e){std::cerr<<e.what()<<"\n";notice(L"キャラクター編集に失敗しました");}
             }
           }else{
             auto& personality=turbo.personality();
@@ -554,15 +552,14 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
 
 std::optional<std::vector<char>> readRomWithPatchChoice(HWND window,const fs::path& rom) {
     auto bytes=read(rom);
-    const auto patch=builtInBugFix(bytes);
-    if(patch.empty())return bytes;
+    if(!hasBuiltInBugFix(bytes))return bytes;
 
     const auto prompt=rom.filename().wstring()+L" に内蔵バグ修正パッチを適用しますか？\n\n"
         L"はい = ON　いいえ = OFF";
-    const int choice=MessageBoxW(window,prompt.c_str(),L"WizPlayer | IPSパッチ",
+    const int choice=MessageBoxW(window,prompt.c_str(),L"WizPlayer | 内蔵パッチ",
                                  MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2);
     if(choice!=IDYES&&choice!=IDNO)return std::nullopt;
-    if(choice==IDYES)applyIpsPatch(bytes,patch);
+    if(choice==IDYES)applyBuiltInBugFix(bytes);
     return bytes;
 }
 

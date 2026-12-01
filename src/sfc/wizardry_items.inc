@@ -1,4 +1,33 @@
 static unsigned wizardryItemStatus, wizardryItemAddress, wizardryItemWaitStack, wizardryItemReturnStack;
+static unsigned wizardry123ItemStatus,wizardry123ItemMember,wizardry123ItemStack;
+
+extern "C" void wizardry123RequestItemRecalc(unsigned member)
+{
+    wizardry123ItemMember=member;
+    wizardry123ItemStatus=1;
+}
+
+extern "C" bool wizardry123ItemRecalcComplete(){return wizardry123ItemStatus==3;}
+extern "C" void wizardry123CancelItemRecalc(){wizardry123ItemStatus=0;}
+
+static inline void wizardry123ItemHook()
+{
+    if(!wizardry123ItemStatus || (Registers.PBPC&0x7fffff)!=0x0080be)return;
+    if(wizardry123ItemStatus==2 && Registers.S.W==wizardry123ItemStack) {
+        wizardry123ItemStatus=3;
+        return;
+    }
+    const unsigned stack=Memory.RAM[0x52]|(Memory.RAM[0x53]<<8);
+    if(wizardry123ItemStatus!=1 || Registers.S.W!=stack || stack<0x1e00 || stack>=0x1f00 ||
+       Registers.D.W || Registers.DB || CheckEmulation())return;
+    Memory.RAM[0xae]=static_cast<uint8>(wizardry123ItemMember);
+    wizardry123ItemStack=stack;
+    wizardry123ItemStatus=2;
+    Memory.RAM[Registers.S.W--]=Registers.PB;
+    Memory.RAM[Registers.S.W--]=0x80;
+    Memory.RAM[Registers.S.W--]=0xbd;
+    S9xSetPCBase(0x84d44d);
+}
 
 static bool wizardryWaitingForInput(unsigned stack)
 {
@@ -52,6 +81,7 @@ extern "C" void wizardryCancelItemRecalc(){wizardryItemStatus=0;}
 
 static inline void wizardryItemHook()
 {
+    wizardry123ItemHook();
     if(!wizardryItemStatus || Registers.PBPC!=0x0081f5)return;
     if(wizardryItemStatus==3 && Registers.S.W==wizardryItemReturnStack) {
         wizardryItemStatus=2;

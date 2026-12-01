@@ -1,0 +1,39 @@
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace sfcDq3 {
+inline constexpr std::size_t introCall=0xc2803;
+inline constexpr std::size_t introRoutine=0xcf104;
+inline constexpr uint8_t skipIntroCode[]{
+    0xa9,0x02,0x00, 0x0c,0x46,0x35, // Mark the questionnaire as completed.
+    0xa9,0x08,0x00, 0x0c,0x3d,0x35, // Match the story flag on the original result path.
+    0xa9,0x11,0x00, 0xa2,0x01,0x00, 0x22,0x94,0x8b,0xc7, // Set the hero's personality.
+    0x22,0x49,0x45,0xc4, // Recalculate the hero's stats.
+    0x22,0x2c,0xc6,0xcd, // Close the scene using the original transition routine.
+    0xa9,0x16,0x01, 0x22,0x5e,0x31,0xc7, // Start the birthday narration.
+    0x6b
+};
+
+inline bool introProfileMatches(const uint8_t* rom,std::size_t size) {
+    constexpr uint8_t originalStart[]{0x22,0x76,0x9c,0xcc,0xa9,0x01,0x00,0x0c,0x46,0x35,
+                                      0x22,0xc3,0xe1,0xcc,0x6b};
+    constexpr uint8_t originalTransition[]{0x22,0x2c,0xc6,0xcd,0xa9,0x16,0x01,0x22,0x5e,0x31,0xc7,0x6b};
+    constexpr uint8_t originalPersonality[]{0x85,0x18,0xa9,0x23,0x00,0x8d,0x61,0xc1,0x20,0xc3,0x8d};
+    constexpr uint8_t originalRecalculation[]{0x08,0x8b,0xc2,0x30,0x48,0xda,0x5a,0xf4,0x7e,0x7e,0xab,0xab};
+    return size>=introRoutine+sizeof(skipIntroCode) &&
+        std::memcmp(rom+introCall-10,originalStart,sizeof(originalStart))==0 &&
+        std::memcmp(rom+0xc38f3,originalTransition,sizeof(originalTransition))==0 &&
+        std::memcmp(rom+0x78b94,originalPersonality,sizeof(originalPersonality))==0 &&
+        std::memcmp(rom+0x44549,originalRecalculation,sizeof(originalRecalculation))==0 &&
+        std::all_of(rom+introRoutine,rom+introRoutine+sizeof(skipIntroCode),[](uint8_t b){return b==0xff;});
+}
+
+inline void setIntroSkip(uint8_t* rom,bool enabled) {
+    rom[introCall+1]=enabled?0x04:0xc3;
+    rom[introCall+2]=enabled?0xf1:0xe1;
+}
+}

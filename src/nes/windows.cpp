@@ -11,6 +11,7 @@
 #include "../wizardry_item_text.h"
 #ifdef WIZPLAYER_SFC
 #include "../sfc/core.h"
+#include "../sfc/dq3_personality.h"
 #endif
 #include <chrono>
 #include <cwctype>
@@ -42,7 +43,7 @@ struct AudioDevice {
 };
 
 enum MenuRow { Slot, Save, Load, SwapAB, SwapXY, Speed, Crt, Support, Characters, Reset, SelectRom, Resume, MenuRows };
-enum class Overlay { Game, Map, Items };
+enum class Overlay { Game, Map, Items, Travel };
 
 class MenuScreen {
     HDC dc = CreateCompatibleDC(nullptr);
@@ -413,23 +414,39 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
         if(!multiplier)value=value!=0;
         options.push_back({label,key,value,multiplier});
     };
-    const bool assists=core?wiiz_core_wizardry_assists_supported(core.get()):sfcWizardry;
+    const bool assists=core?wiiz_core_wizardry_assists_supported(core.get()):
+#ifdef WIZPLAYER_SFC
+        sfc&&sfc->assistsSupported();
+#else
+        false;
+#endif
     bool experience=core&&wiiz_core_reward_supported(core.get(),0);
     bool gold=core&&wiiz_core_reward_supported(core.get(),1);
     unsigned gameOptions=core?wiiz_core_ff_options(core.get()):0;
+    bool dq3PersonalitySupported=false;
+    bool dq3IntroSupported=false;
+    bool logoSupported=assists;
+    bool mixedPartySupported=assists;
+    bool mpCostSupported=assists;
 #ifdef WIZPLAYER_SFC
     if(sfc) {
         experience=gold=sfc->rewardsSupported();
         gameOptions=sfc->gameOptionsSupported();
+        dq3PersonalitySupported=sfc->dq3PersonalitySupported();
+        dq3IntroSupported=sfc->dq3IntroSupported();
+        logoSupported=sfc->skipLogoSupported();
+        mixedPartySupported=sfc->mixedPartySupported();
+        mpCostSupported=sfc->mpCostSupported();
     }
 #endif
     if(experience)addOption(L"経験値倍率",L"experience_multiplier",1,true);
     if(gold)addOption(experience?L"お金倍率":L"ギル倍率",L"gold_multiplier",1,true);
+    if(dq3IntroSupported)addOption(L"性格診断スキップ",L"skip_personality");
+    if(assists)addOption(L"作成ボーナス最大",L"max_bonus");
+    if(mixedPartySupported)addOption(L"善悪混合",L"mixed_party");
+    if(logoSupported)addOption(L"起動ロゴスキップ",L"skip_logo",1);
+    if(mpCostSupported)addOption(L"MP消費なし",L"no_mp_cost");
     if(assists) {
-        addOption(L"作成ボーナス最大",L"max_bonus");
-        addOption(L"善悪混合",L"mixed_party");
-        addOption(L"起動ロゴスキップ",L"skip_logo",1);
-        addOption(L"MP消費なし",L"no_mp_cost");
         addOption(L"常時灯り",L"light");
         addOption(L"常時保護",L"protection");
         addOption(L"常時識別",L"identify");
@@ -458,11 +475,12 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
 #ifdef WIZPLAYER_SFC
         if(sfc) {
             if(experience||gold)sfc->setRewards(exp,money);
+            if(dq3IntroSupported)sfc->setDq3IntroSkip(value(L"skip_personality")!=0);
+            if(logoSupported)sfc->setSkipLogo(skipLogo);
+            if(mixedPartySupported)sfc->setMixedParty(value(L"mixed_party")!=0);
+            if(mpCostSupported)sfc->setNoMpCost(value(L"no_mp_cost")!=0);
             if(assists) {
                 sfc->setMaxBonus(value(L"max_bonus")!=0);
-                sfc->setMixedParty(value(L"mixed_party")!=0);
-                sfc->setNoMpCost(value(L"no_mp_cost")!=0);
-                sfc->setSkipLogo(skipLogo);
                 sfc->setEffects(effects);
             }
             if(gameOptions)sfc->setGameOptions(flags);
@@ -488,7 +506,7 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
     int detailRow=0;
     int rosterFrom=-1;
     const int rosterOption=static_cast<int>(options.size());
-    const int supportCount=rosterOption+(wizardry.scenario?1:0);
+    const int supportCount=rosterOption+(wizardry.scenario?1:0)+(dq3PersonalitySupported?1:0);
     std::array<std::string,20> rosterNames;
     std::vector<std::pair<unsigned,std::string>> roster;
     size_t character=0;
@@ -538,6 +556,8 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
     int row = Slot;
     bool menu = false;
     Overlay overlay = Overlay::Game;
+    std::vector<std::wstring> travelDestinations;
+    int travelRow=0;
     unsigned floor = 1, targetX = 0, targetY = 0;
     ConsoleInventory inventory;
     auto readItems=[&] {
@@ -644,6 +664,20 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
         try {
             if (pressed[RomSelect]) {
                 if (auto next = chooseGame()) return next;
+            } else if (overlay == Overlay::Travel) {
+                const int count=static_cast<int>(travelDestinations.size());
+                if(pressed[Cancel]||pressed[Menu]||pressed[Map]) {
+                    overlay=Overlay::Game;
+                    releaseGame=true;
+                } else if(pressed[Up])travelRow=(travelRow+count-1)%count;
+                else if(pressed[Down])travelRow=(travelRow+1)%count;
+                else if(pressed[Confirm]) {
+                    if(wiiz_core_ff2_travel(core.get(),travelRow)) {
+                        overlay=Overlay::Game;
+                        releaseGame=true;
+                        status.clear();
+                    } else status=L"現在の状態では移動できません";
+                }
             } else if (overlay != Overlay::Game) {
                 if ((pressed[Cancel]&&overlay==Overlay::Map) || pressed[Menu] ||
                     (overlay == Overlay::Map && pressed[Map]) ||
@@ -690,6 +724,17 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
                         releaseGame=true;
                     }
                 }
+            } else if (!menu && pressed[Map] && wiiz_core_ff2_on_field(core.get())) {
+                travelDestinations.clear();
+                for(unsigned i=0;const char* name=wiiz_core_ff2_destination(i);++i) {
+                    wchar_t label[64]{};
+                    MultiByteToWideChar(CP_UTF8,0,name,-1,label,static_cast<int>(std::size(label)));
+                    travelDestinations.emplace_back(label);
+                }
+                travelRow=0;
+                overlay=Overlay::Travel;
+                status.clear();
+                if(audio.id)SDL_ClearQueuedAudio(audio.id);
             } else if (!menu && isWizardry && (pressed[Map] || pressed[Items])) {
 #ifdef WIZPLAYER_SFC
                 if(sfc) {
@@ -776,7 +821,16 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
                 } else {
                     if(pressed[Up])detailRow=(detailRow+count-1)%count;
                     if(pressed[Down])detailRow=(detailRow+1)%count;
-                    if(page==Page::Support&&detailRow==rosterOption&&pressed[Confirm]) {
+#ifdef WIZPLAYER_SFC
+                    if(page==Page::Support&&detailRow==rosterOption&&dq3PersonalitySupported&&direction) {
+                        const int current=sfc->dq3Personality();
+                        if(current>=0) {
+                            constexpr auto count=sfcDq3::personalityCount;
+                            sfc->setDq3Personality(1+(current-1+count+direction)%count);
+                        }
+                    }
+#endif
+                    if(page==Page::Support&&detailRow==rosterOption&&wizardry.scenario&&pressed[Confirm]) {
                         wiiz_core_input(core.get(),0);
                         if(wiiz_core_items_pause(core.get())) {
                             rosterNames=wizardry.rosterNames(core.get(),bytes);
@@ -802,11 +856,11 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
                         if(detailRow>0&&detailRow<4&&direction) {
                             const int current=trait(slot,detailRow);
                             const int values=static_cast<int>(traits[detailRow-1].size());
-                            if(current>=0&&editCharacter(slot,detailRow,(current+values+direction)%values))flush();
+                            if(current>=0&&!editCharacter(slot,detailRow,(current+values+direction)%values))
+                                status=L"現在は編集できません";
                         }
                         if(detailRow==4&&pressed[Confirm]) {
                             if(editCharacter(slot,detailRow,0)) {
-                                flush();
                                 status=L"全呪文を習得しました";
                             } else status=L"現在は編集できません";
                         }
@@ -899,7 +953,7 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
             }
         } else if (overlay == Overlay::Items) {
             menuScreen.drawInventory(screen.get(),frameHeight,inventory);
-        } else if (!menu) {
+        } else if (overlay == Overlay::Game && !menu) {
             const unsigned buttons=releaseGame?0:swapAB(input.game,swap);
 #ifdef WIZPLAYER_SFC
             if(sfc) {
@@ -927,6 +981,11 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
             if(menu&&!isWizardry)lines[Characters]+=L"（対象外）";
             const wchar_t* heading=L"機能メニュー";
             int highlight=row;
+            if(overlay==Overlay::Travel) {
+                heading=L"移動先";
+                lines=travelDestinations;
+                highlight=travelRow;
+            }
             std::string characterGlyphs;
             std::array<std::string,20> rosterPreview;
             if(menu&&page==Page::Support) {
@@ -937,6 +996,13 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
                     lines.push_back(std::wstring(option.label)+L"  "+(option.multiplier?
                         L"×"+std::to_wstring(option.value):(option.value?L"ON":L"OFF")));
                 if(wizardry.scenario)lines.push_back(L"名簿の並べ替え");
+#ifdef WIZPLAYER_SFC
+                if(dq3PersonalitySupported) {
+                    const int current=sfc->dq3Personality();
+                    lines.push_back(std::wstring(L"勇者の性格  ")+(current>=0?
+                        sfcDq3::personalityNames[current]:L"冒険中に変更可"));
+                }
+#endif
             }
             if(menu&&page==Page::Roster) {
                 heading=L"名簿の並べ替え（確定後はタイトルへ）";

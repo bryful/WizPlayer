@@ -1,0 +1,37 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace wizardry123 {
+inline constexpr std::size_t roster=0x0295;
+inline constexpr std::size_t rosterMirror=0x127f;
+inline constexpr std::size_t recordSize=0x6e;
+inline constexpr unsigned rosterCount=20;
+inline constexpr std::size_t savedRosters[]{0x0814,0x2014,0x1414};
+inline constexpr std::size_t scenarioAddress=0x1b3b;
+
+inline bool characterProfileMatches(const uint8_t* rom,std::size_t size) {
+    constexpr uint8_t addressRoutine[]{0x08,0xc2,0x30,0xda,0xc2,0x20,0x29,0xff,0x00,0xe2,0x20,
+                                       0xeb,0xa9,0x6e,0xe2,0x20,0x8d,0x1b,0x21,0x9c,0x1b,0x21,
+                                       0xeb,0x8d,0x1c,0x21,0xc2,0x20,0xad,0x34,0x21,0x18,0x69,0x95,0x02};
+    constexpr uint8_t spellRoutine[]{0x08,0x8b,0xc2,0x30,0xda,0x48,0x48,0x29,0xff,0x00,0x0a,0xaa,
+                                     0xaf,0x3b,0x1b,0x00,0x29,0xff,0x00,0xc9,0x02,0x00,0xf0,0x0c,
+                                     0xbf,0x94,0xe2,0x81,0x83,0x01,0xbf,0x96,0xe2,0x81};
+    return size>=0xe2d0 &&
+        std::memcmp(rom+0x1d0b,addressRoutine,sizeof(addressRoutine))==0 &&
+        std::memcmp(rom+0xe245,spellRoutine,sizeof(spellRoutine))==0;
+}
+
+// The game's native save record ends with a big-endian CRC-16/CCITT.
+inline uint16_t recordChecksum(const uint8_t* record) {
+    uint16_t crc=0xffff;
+    for(std::size_t i=0;i<recordSize-2;++i) {
+        crc^=static_cast<uint16_t>(record[i])<<8;
+        for(unsigned bit=0;bit<8;++bit)
+            crc=static_cast<uint16_t>((crc<<1)^((crc&0x8000)?0x1021:0));
+    }
+    return crc;
+}
+}

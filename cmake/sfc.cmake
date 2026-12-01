@@ -30,9 +30,9 @@ if(hook_slot LESS 0)
   message(FATAL_ERROR "Unexpected Snes9x CPU loop")
 endif()
 string(REPLACE "static inline void S9xReschedule (void);"
-  "#define WIIZV_EXPORT\n#include \"wizardry_movement.inc\"\n#include \"wizardry_items.inc\"\n#include \"battle_rewards.inc\"\n#include \"wizardry_assists.inc\"\n\nstatic inline void S9xReschedule (void);"
+  "#define WIIZV_EXPORT\n#include \"wizardry_movement.inc\"\n#include \"wizardry_items.inc\"\n#include \"battle_rewards.inc\"\n#include \"wizardry_assists.inc\"\n#include \"wizardry_audio.inc\"\n\nstatic inline void S9xReschedule (void);"
   snes_cpuexec "${snes_cpuexec}")
-string(REPLACE "uint8\t\t\t\tOp;" "wiizvMovementHook();\n\t\t\twizardryItemHook();\n\t\t\tsfcRewardHook();\n\t\t\twiizvEffectsHook();\n\t\t\tuint8\t\t\t\tOp;"
+string(REPLACE "uint8\t\t\t\tOp;" "wiizvMovementHook();\n\t\t\twizardryItemHook();\n\t\t\tsfcRewardHook();\n\t\t\twiizvEffectsHook();\n\t\t\twizardryAudioTimingHook();\n\t\t\tuint8\t\t\t\tOp;"
   snes_cpuexec "${snes_cpuexec}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/snes-cpuexec.cpp.in"
   "${CMAKE_CURRENT_BINARY_DIR}/snes-cpuexec.cpp" @ONLY)

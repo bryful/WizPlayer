@@ -1,5 +1,6 @@
 #include <cstddef>
 #include "core.h"
+#include "game_profile.h"
 #include "../map_direction.h"
 #include "libretro.h"
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
@@ -7,10 +8,16 @@
 #endif
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
 #include "apu/apu.h"
+extern "C" void wizardrySetAudioTiming(bool supported,int speedup);
 #endif
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
 #include "memmap.h"
+#include "dq3_intro.h"
+#include "dq3_personality.h"
 #include "dq5_options.h"
+#include "wizardry123_assists.h"
+#include "wizardry123_characters.h"
+#include "wizardry123_inventory.h"
 #endif
 #include <array>
 #include <cmath>
@@ -30,6 +37,9 @@ extern "C" bool wizardryCanEditCharacter();
 extern "C" bool wizardryRequestItemRecalc(unsigned slot);
 extern "C" unsigned wizardryItemRecalcStatus();
 extern "C" void wizardryCancelItemRecalc();
+extern "C" void wizardry123RequestItemRecalc(unsigned member);
+extern "C" bool wizardry123ItemRecalcComplete();
+extern "C" void wizardry123CancelItemRecalc();
 extern "C" void sfcSetRewardFactors(unsigned profile,unsigned experience,unsigned gold);
 extern "C" void wiizvAssistGameChanged(bool supported);
 extern "C" bool wiizv_set_effects(unsigned mask);
@@ -52,6 +62,19 @@ bool hasSfcHeader(const std::vector<char>& rom,size_t prefix) {
     return false;
 }
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
+// $82:D00A selects the original path that starts at the title animation.
+constexpr size_t wizardry123LogoBranch=0x1500a;
+
+bool wizardry123LogoProfileMatches(const std::vector<char>& rom) {
+    constexpr unsigned char titleBranch[]{
+        0xad,0xfc,0x1f,0xf0,0x07,0xa9,0x03,0x8d,0x73,0x10,0x28,0x60,
+        0xa9,0x06,0x8d,0x73,0x10,0x28,0x60
+    };
+    constexpr size_t start=wizardry123LogoBranch-3;
+    return rom.size()>=start+sizeof(titleBranch) &&
+        std::memcmp(rom.data()+start,titleBranch,sizeof(titleBranch))==0;
+}
+
 bool wizardryMapProfile(const std::vector<char>& rom) {
     auto match=[&](size_t offset,std::initializer_list<uint8_t> bytes) {
         return rom.size()>=offset+bytes.size()&&std::equal(bytes.begin(),bytes.end(),rom.begin()+offset,
@@ -186,7 +209,15 @@ bool SfcCore::load() {
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
     sfcSetRewardFactors(static_cast<unsigned>(rewardProfile),experienceFactor,goldFactor);
     if(dqOptionProfile)dq5::applyOptionPatches(Memory.ROM,dqOptions);
+    if(dq3IntroSupported()) {
+        // Keep the routine available for states saved during the transition.
+        std::copy_n(sfcDq3::skipIntroCode,sizeof(sfcDq3::skipIntroCode),Memory.ROM+sfcDq3::introRoutine);
+        setDq3IntroSkip(dq3SkipIntro);
+    }
     wiizvAssistGameChanged(assistsSupported());
+    if(wizardry123LogoProfile)setSkipLogo(skipLogo);
+    if(wizardry123MixedPartyProfile)setMixedParty(mixedParty);
+    if(wizardry123MpProfile)setNoMpCost(noMpCost);
     if(assistsSupported()) {
         wiizv_set_max_bonus(maxBonus);
         wiizv_set_mixed_alignment(mixedParty);
@@ -206,13 +237,55 @@ bool SfcCore::load() {
 }
 
 SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBootLogo) : rom(std::move(data)) {
-    const bool hasCopierHeader=hasSfcHeader(rom,512);
-    if (hasCopierHeader && (rom.size()%0x8000==512 || !hasSfcHeader(rom,0)))
-        rom.erase(rom.begin(),rom.begin()+512);
-    else if (!hasSfcHeader(rom,0)) throw std::runtime_error("SFC ROMヘッダーが見つかりません");
+    const auto profile=identifySfcGame(rom);
+#if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
+    continuousDirectionalInput=profile.game==SfcGame::DragonQuest3;
+#endif
+    if (profile.game!=SfcGame::Unknown) {
+        rom.erase(rom.begin(),rom.begin()+profile.copierHeader);
+    } else {
+        const bool hasCopierHeader=hasSfcHeader(rom,512);
+        if (hasCopierHeader && (rom.size()%0x8000==512 || !hasSfcHeader(rom,0)))
+            rom.erase(rom.begin(),rom.begin()+512);
+        else if (!hasSfcHeader(rom,0)) throw std::runtime_error("SFC ROMヘッダーが見つかりません");
+    }
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
     skipLogo=skipBootLogo;
+    wizardry123LogoProfile=profile.game==SfcGame::Wizardry123 && wizardry123LogoProfileMatches(rom);
+    if(profile.game==SfcGame::Wizardry123) {
+        const auto* bytes=reinterpret_cast<const uint8_t*>(rom.data());
+        wizardry123MixedPartyProfile=wizardry123::mixedPartyMatches(bytes,rom.size());
+        wizardry123MpProfile=wizardry123::mpCostMatches(bytes,rom.size());
+        wizardry123CharacterProfile=wizardry123::characterProfileMatches(bytes,rom.size());
+        wizardry123InventoryProfile=wizardry123CharacterProfile &&
+            wizardry123::inventoryProfileMatches(bytes,rom.size());
+    }
+    constexpr unsigned char dq3PersonalityRead[]{0xbd,0x1f,0x00,0x29,0xc0,0x0f,0xa2,0x06,0x00};
+    dq3PersonalityProfile=profile.game==SfcGame::DragonQuest3 && rom.size()>=0x42e99+sizeof(dq3PersonalityRead) &&
+        std::memcmp(rom.data()+0x42e99,dq3PersonalityRead,sizeof(dq3PersonalityRead))==0;
+    dq3IntroProfile=dq3PersonalityProfile &&
+        sfcDq3::introProfileMatches(reinterpret_cast<const uint8_t*>(rom.data()),rom.size());
+    constexpr unsigned char dq3Rewards[]{0x22,0x64,0xe2,0xc1,0x20,0x46,0xa7,0x20,0x67,0xa7,0x20,0x44,0xaa};
+    constexpr unsigned char dq3ExperienceTotal[]{0x18,0x6d,0xdc,0x23,0x8d,0xdc,0x23,0xad,0xde,0x23};
+    constexpr unsigned char dq3GoldTotal[]{0x18,0x6d,0xe0,0x23,0x8d,0xe0,0x23,0xad,0xe2,0x23};
+    if(profile.game==SfcGame::DragonQuest3 && rom.size()>=0x2b24f+sizeof(dq3GoldTotal) &&
+        std::memcmp(rom.data()+0x2a6ef,dq3Rewards,sizeof(dq3Rewards))==0 &&
+        std::memcmp(rom.data()+0x2b21c,dq3ExperienceTotal,sizeof(dq3ExperienceTotal))==0 &&
+        std::memcmp(rom.data()+0x2b24f,dq3GoldTotal,sizeof(dq3GoldTotal))==0)
+        rewardProfile=RewardProfile::DragonQuestIII;
+    constexpr unsigned char wizardry123Experience[]{0x20,0xc7,0xb2,0x22,0xa0,0x80,0x89,0xad,0xf3,0x01,0x8d,0x55,0x0c};
+    constexpr unsigned char wizardry123Gold[]{0x20,0x75,0xcc,0x22,0xa0,0x80,0x89,0xad,0xf7,0x01,0x48,0xad,0xf5,0x01};
+    if(profile.game==SfcGame::Wizardry123 && rom.size()>=0xca3f+sizeof(wizardry123Gold) &&
+        std::memcmp(rom.data()+0xb202,wizardry123Experience,sizeof(wizardry123Experience))==0 &&
+        std::memcmp(rom.data()+0xca3f,wizardry123Gold,sizeof(wizardry123Gold))==0)
+        rewardProfile=RewardProfile::Wizardry123;
     if(wizardryMapProfile(rom)) {
+#if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
+        constexpr unsigned char soundUpload[]={0xa9,0xfc,0x8d,0x40,0x21,0xad,0x40,0x21,0xc9,0x20,0xd0,0xf9};
+        constexpr unsigned char driverUpload[]={0xa9,0xfe,0x8d,0x43,0x21,0xad,0x40,0x21,0xc9,0x3c,0xd0,0xf9};
+        wizardryAudioProfile=std::memcmp(rom.data()+0x50130,soundUpload,sizeof(soundUpload))==0 &&
+            std::memcmp(rom.data()+0x501ee,driverUpload,sizeof(driverUpload))==0;
+#endif
         constexpr unsigned char logo[]={0x22,0x0c,0xdb,0x0f,0xa9};
         constexpr unsigned char bonus[]={0x85,0x9d,0x22,0xf6,0x81};
         constexpr unsigned char tavern[]={0xd0,0x03,0x20,0xad,0x83};
@@ -307,21 +380,25 @@ void SfcCore::step(unsigned inputButtons) {
     frameRemainder+=speedHalf;
     const unsigned frames=frameRemainder/2;
     frameRemainder%=2;
+    // DQIII uses continuous directional input for walking.
+    constexpr unsigned directionMask=0xf0;
+    const unsigned heldDirections=continuousDirectionalInput?inputButtons&directionMask:0;
+    const unsigned pulsedButtons=inputButtons&~heldDirections;
     if(speedHalf>2) {
         // Count repeat delays in host frames and keep each press visible for
         // two game frames, including when a host frame runs ten game frames.
         for(unsigned i=0;i<inputPulses.size();++i) {
             const unsigned mask=1u<<i;
             auto& pulse=inputPulses[i];
-            if(!(inputButtons&mask))continue;
+            if(!(pulsedButtons&mask))continue;
             if(!(heldButtons&mask))pulse={2,18};
             else if(i>=4&&i<=7&&--pulse.repeatTicks==0)pulse={2,6};
         }
-        heldButtons=inputButtons;
+        heldButtons=pulsedButtons;
     }
     for(unsigned i=0;i<frames;++i) {
         if(speedHalf>2) {
-            buttons=0;
+            buttons=heldDirections;
             for(unsigned bit=0;bit<inputPulses.size();++bit) {
                 auto& pulse=inputPulses[bit];
                 if(!pulse.frames)continue;
@@ -348,7 +425,7 @@ void SfcCore::applySpeed() {
     // Run the game CPU faster with the SPC at its original wall-clock rate.
     // Keep the resampler's input/output ratio unchanged after slowing the SPC.
     Settings.SoundInputRate=32040*speedHalf/2;
-    S9xAPUTimingSetSpeedup(256-128*static_cast<int>(speedHalf));
+    wizardrySetAudioTiming(wizardryAudioProfile,256-128*static_cast<int>(speedHalf));
     S9xUpdateDynamicRate();
 }
 
@@ -419,18 +496,61 @@ bool SfcCore::setMaxBonus(bool enabled) {
 }
 
 bool SfcCore::setMixedParty(bool enabled) {
-    if(active!=this || !assistsSupported())return false;
+    if(active!=this || !mixedPartySupported())return false;
+    if(wizardry123MixedPartyProfile) {
+        wizardry123::setMixedParty(Memory.ROM,enabled);
+        mixedParty=enabled;
+        return true;
+    }
     return wiizv_set_mixed_alignment(mixedParty=enabled);
 }
 
 bool SfcCore::setSkipLogo(bool enabled) {
-    if(active!=this || !assistsSupported())return false;
+    if(active!=this)return false;
+    if(wizardry123LogoProfile) {
+        // Preserve the title initialization and use the game's existing branch target.
+        Memory.ROM[wizardry123LogoBranch]=enabled?0x80:0xf0;
+        skipLogo=enabled;
+        return true;
+    }
+    if(!assistsSupported())return false;
     return wiizv_set_skip_logo(skipLogo=enabled);
 }
 
+bool SfcCore::setDq3IntroSkip(bool enabled) {
+    if(active!=this || !dq3IntroSupported())return false;
+    sfcDq3::setIntroSkip(Memory.ROM,enabled);
+    dq3SkipIntro=enabled;
+    return true;
+}
+
+int SfcCore::dq3Personality()const {
+    if(active!=this || !dq3PersonalitySupported())return -1;
+    const auto* ram=systemRam();
+    if(!ram)return -1;
+    const auto* hero=ram+0x3925;
+    const unsigned level=hero[0]>>1;
+    if(!(hero[0]&1) || level==0 || level>99 || hero[0x21]!=8)return -1;
+    const int personality=(hero[0x1f]>>6)|((hero[0x20]&15)<<2);
+    return personality>=1 && personality<=sfcDq3::personalityCount?personality:-1;
+}
+
+bool SfcCore::setDq3Personality(int personality) {
+    if(personality<1 || personality>sfcDq3::personalityCount || dq3Personality()<0)return false;
+    auto* hero=Memory.RAM+0x3925;
+    // The low six bits hold status and sex. The high nibble of the next byte holds flags.
+    hero[0x1f]=(hero[0x1f]&0x3f)|((personality&3)<<6);
+    hero[0x20]=(hero[0x20]&0xf0)|(personality>>2);
+    return true;
+}
+
 bool SfcCore::setNoMpCost(bool enabled) {
-    if(active!=this || !assistsSupported())return false;
+    if(active!=this || !mpCostSupported())return false;
     noMpCost=enabled;
+    if(wizardry123MpProfile) {
+        wizardry123::setNoMpCost(Memory.ROM,enabled);
+        return true;
+    }
     return wiizv_set_effects(effects|(noMpCost?16:0));
 }
 
@@ -607,22 +727,54 @@ std::vector<uint32_t> SfcCore::mapFrame()const {
 }
 
 bool SfcCore::canEditCharacters()const {
-    return active==this&&itemProfile&&systemRam()&&wizardryCanEditCharacter();
+    if(active!=this||!characterEditorSupported())return false;
+    const auto* ram=systemRam();
+    if(!ram)return false;
+    if(wizardry123CharacterProfile) {
+        const unsigned scenario=ram[wizardry123::scenarioAddress];
+        // Use the castle, where the live and saved rosters can be kept in sync.
+        return scenario>=1&&scenario<=3&&ram[0x1b19]==0&&
+            !(ram[0x57]&0x10)&&!(ram[0x10]&0x70)&&ram[0x0c36]==0;
+    }
+    return wizardryCanEditCharacter();
+}
+
+uint8_t* SfcCore::wizardry123SavedCharacter(unsigned slot)const {
+    const unsigned scenario=systemRam()[wizardry123::scenarioAddress];
+    const auto offset=wizardry123::savedRosters[scenario-1]+slot*wizardry123::recordSize;
+    if(retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)<offset+wizardry123::recordSize)return nullptr;
+    auto* sram=static_cast<uint8_t*>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
+    return sram?sram+offset:nullptr;
 }
 
 const uint8_t* SfcCore::characterRecord(unsigned slot)const {
     if(slot>=20||!canEditCharacters())return nullptr;
+    if(wizardry123CharacterProfile)return wizardry123Record(slot);
     const auto* record=systemRam()+0x1000+slot*128;
     return record[0]?record:nullptr;
+}
+
+const uint8_t* SfcCore::wizardry123Record(unsigned slot)const {
+    const auto* ram=systemRam();
+    if(!ram||slot>=wizardry123::rosterCount)return nullptr;
+    const auto scenario=ram[wizardry123::scenarioAddress];
+    if(scenario<1||scenario>3)return nullptr;
+    const auto offset=slot*wizardry123::recordSize;
+    const auto* live=ram+wizardry123::roster+offset;
+    const auto* mirror=ram+wizardry123::rosterMirror+offset;
+    const auto* saved=wizardry123SavedCharacter(slot);
+    if(!saved||live[0]!=scenario||
+        std::memcmp(live,saved,wizardry123::recordSize-2)!=0||
+        std::memcmp(live,mirror,wizardry123::recordSize-2)!=0)return nullptr;
+    const unsigned checksum=(saved[wizardry123::recordSize-2]<<8)|saved[wizardry123::recordSize-1];
+    return wizardry123::recordChecksum(saved)==checksum?live:nullptr;
 }
 
 std::array<std::string,20> SfcCore::characterNames()const {
     std::array<std::string,20> names;
     if(!canEditCharacters())return names;
-    const auto* ram=systemRam();
     for(unsigned slot=0;slot<names.size();++slot) {
-        const auto* record=ram+0x1000+slot*128;
-        if(record[0])names[slot]=wizardryGlyphs(record+2,8);
+        if(const auto* record=characterRecord(slot))names[slot]=wizardryGlyphs(record+2,8);
     }
     return names;
 }
@@ -640,6 +792,11 @@ int SfcCore::characterTrait(unsigned slot,bool race)const {
 }
 
 bool SfcCore::updateCharacterRecord(unsigned slot,std::array<uint8_t,128>& record) {
+    if(wizardry123CharacterProfile) {
+        if(!characterRecord(slot))return false;
+        writeWizardry123Record(slot,record);
+        return true;
+    }
     auto* sram=static_cast<uint8_t*>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
     if(!sram||retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)<0x1400||
        !updateRosterCheck(record,reinterpret_cast<const uint8_t*>(rom.data())))return false;
@@ -647,11 +804,21 @@ bool SfcCore::updateCharacterRecord(unsigned slot,std::array<uint8_t,128>& recor
     return true;
 }
 
+void SfcCore::writeWizardry123Record(unsigned slot,std::array<uint8_t,128>& record) {
+    const auto checksum=wizardry123::recordChecksum(record.data());
+    record[wizardry123::recordSize-2]=static_cast<uint8_t>(checksum>>8);
+    record[wizardry123::recordSize-1]=static_cast<uint8_t>(checksum);
+    const auto offset=slot*wizardry123::recordSize;
+    std::copy_n(record.begin(),wizardry123::recordSize,wizardry123SavedCharacter(slot));
+    std::copy_n(record.begin(),wizardry123::recordSize,Memory.RAM+wizardry123::rosterMirror+offset);
+    std::copy_n(record.begin(),wizardry123::recordSize,Memory.RAM+wizardry123::roster+offset);
+}
+
 bool SfcCore::setIdentityField(unsigned slot,unsigned value,unsigned shift,unsigned mask,unsigned limit) {
     const auto* current=characterRecord(slot);
     if(!current||value>=limit)return false;
     std::array<uint8_t,128> record;
-    std::copy_n(current,record.size(),record.begin());
+    std::copy_n(current,wizardry123CharacterProfile?wizardry123::recordSize:record.size(),record.begin());
     record[0xa]=static_cast<uint8_t>((record[0xa]&~mask)|(value<<shift));
     return record[0xa]==current[0xa]||updateCharacterRecord(slot,record);
 }
@@ -668,14 +835,24 @@ bool SfcCore::learnSpells(unsigned slot) {
     const auto* current=characterRecord(slot);
     if(!current)return false;
     std::array<uint8_t,128> record;
-    std::copy_n(current,record.size(),record.begin());
+    std::copy_n(current,wizardry123CharacterProfile?wizardry123::recordSize:record.size(),record.begin());
     // Current and maximum MP share a byte for each spell level.
     std::fill(record.begin()+0x27,record.begin()+0x35,0x99);
-    std::fill(record.begin()+0x35,record.begin()+0x43,0xff);
+    if(wizardry123CharacterProfile) {
+        // The ROM uses different spell groups in the Diamond Knight scenario.
+        const auto table=current[0]==2?0xe2b2:0xe294;
+        for(unsigned level=0;level<14;++level) {
+            const auto first=static_cast<uint8_t>(rom[table+level*2]);
+            const auto last=static_cast<uint8_t>(rom[table+level*2+2]);
+            if(last<=first||last-first>8)return false;
+            record[0x35+level]=static_cast<uint8_t>((1u<<(last-first))-1);
+        }
+    } else std::fill(record.begin()+0x35,record.begin()+0x43,0xff);
     return updateCharacterRecord(slot,record);
 }
 
 std::vector<WizardryPartyMember> SfcCore::items()const {
+    if(wizardry123InventoryProfile)return wizardry123Items();
     const auto* ram=systemRam();
     if(active!=this||!itemProfile||!ram||!wizardryCanEditItems())return {};
     const auto* data=reinterpret_cast<const uint8_t*>(rom.data());
@@ -705,6 +882,46 @@ std::vector<WizardryPartyMember> SfcCore::items()const {
     return result;
 }
 
+bool SfcCore::canEditWizardry123Items()const {
+    const auto* ram=systemRam();
+    if(active!=this||!wizardry123InventoryProfile||!ram||ram[0xc36]||(ram[0x10]&0x70))return false;
+    const unsigned count=ram[wizardry123::partyCount];
+    if(!count||count>6)return false;
+    unsigned seen=0;
+    for(unsigned i=0;i<count;++i) {
+        const unsigned slot=ram[wizardry123::party+i];
+        if(slot>=wizardry123::rosterCount||(seen&(1u<<slot)))return false;
+        seen|=1u<<slot;
+    }
+    return true;
+}
+
+std::vector<WizardryPartyMember> SfcCore::wizardry123Items()const {
+    if(!canEditWizardry123Items())return {};
+    const auto* ram=systemRam();
+    std::vector<WizardryPartyMember> result;
+    for(unsigned member=0;member<ram[wizardry123::partyCount];++member) {
+        const auto* record=wizardry123Record(ram[wizardry123::party+member]);
+        if(!record||record[wizardry123::itemCount]>wizardry123::itemLimit)return {};
+        auto& output=result.emplace_back();
+        output.name=wizardryGlyphs(record+2,8);
+        for(unsigned i=0;i<record[wizardry123::itemCount];++i) {
+            const auto id=record[wizardry123::itemIds+i];
+            const auto flags=record[wizardry123::itemFlags+i];
+            std::string name;
+            if(wizardry123::itemDefinition(rom,record[0],id)) {
+                const auto* codes=wizardry123::itemName(rom,record[0],id,
+                    flags&wizardry123::unidentified,!(ram[0x1ffd]&4));
+                if(codes)name=wizardryGlyphs(codes,std::find(codes,codes+21,0)-codes);
+            }
+            output.items.push_back({std::move(name),(flags&wizardry123::unidentified)?L"未鑑定品":
+                L"アイテム "+std::to_wstring(id),flags&wizardry123::cursed?L"呪い":
+                flags&wizardry123::equipped?L"装備中":flags&wizardry123::unidentified?L"未鑑定":L"",flags});
+        }
+    }
+    return result;
+}
+
 WiizItemTransfer SfcCore::transferItem(unsigned from,unsigned item,unsigned to) {
     return editInventory(from,item,to,WIIZ_ITEM_GIVE);
 }
@@ -714,6 +931,7 @@ WiizItemTransfer SfcCore::editItem(unsigned member,unsigned item,WiizItemAction 
 }
 
 WiizItemTransfer SfcCore::editInventory(unsigned from,unsigned item,unsigned to,WiizItemAction action) {
+    if(wizardry123InventoryProfile)return editWizardry123Inventory(from,item,to,action);
     if(active!=this||!itemProfile||(from==to&&action==WIIZ_ITEM_GIVE)||!wizardryCanEditItems())
         return WIIZ_ITEM_UNAVAILABLE;
     auto* ram=const_cast<uint8_t*>(systemRam());
@@ -790,6 +1008,86 @@ WiizItemTransfer SfcCore::editInventory(unsigned from,unsigned item,unsigned to,
                     std::copy_n(record.begin()+0x43,17,ram+0x50);break;
                 }
     }
+    return WIIZ_ITEM_MOVED;
+}
+
+WiizItemTransfer SfcCore::editWizardry123Inventory(unsigned from,unsigned item,unsigned to,WiizItemAction action) {
+    using namespace wizardry123;
+    if(!canEditWizardry123Items())return WIIZ_ITEM_UNAVAILABLE;
+    auto* ram=Memory.RAM;
+    const unsigned count=ram[partyCount];
+    if(from>=count||to>=count||(from==to&&action==WIIZ_ITEM_GIVE))return WIIZ_ITEM_UNAVAILABLE;
+    const unsigned fromSlot=ram[party+from],toSlot=ram[party+to];
+    const auto* original=wizardry123Record(fromSlot);
+    const auto* recipient=from==to?original:wizardry123Record(toSlot);
+    if(!original||!recipient)return WIIZ_ITEM_UNAVAILABLE;
+    const unsigned n=original[itemCount],m=recipient[itemCount];
+    if(n>itemLimit||m>itemLimit||item>=n)return WIIZ_ITEM_UNAVAILABLE;
+    std::array<uint8_t,128> src,dst;
+    std::copy_n(original,recordSize,src.begin());
+    auto& flags=src[itemFlags+item];
+    const auto id=src[itemIds+item];
+    bool moved=false;
+    if(action==WIIZ_ITEM_TOGGLE_EQUIP) {
+        if(flags&cursed)return WIIZ_ITEM_CURSED;
+        const auto* definition=itemDefinition(rom,src[0],id);
+        if(!definition)return WIIZ_ITEM_UNAVAILABLE;
+        if(flags&equipped)flags&=~equipped;
+        else {
+            const unsigned type=definition[0],job=(src[0xa]>>2)&7;
+            if((flags&unidentified)||type>=5||!(definition[0xb]&(1u<<job)))return WIIZ_ITEM_INELIGIBLE;
+            for(unsigned i=0;i<n;++i) {
+                if(i==item||!(src[itemFlags+i]&equipped))continue;
+                const auto* old=itemDefinition(rom,src[0],src[itemIds+i]);
+                if(!old)return WIIZ_ITEM_UNAVAILABLE;
+                if(old[0]!=type)continue;
+                if(src[itemFlags+i]&cursed)return WIIZ_ITEM_CURSED;
+                src[itemFlags+i]&=~equipped;
+            }
+            flags|=equipped;
+            if(definition[2]||(!(definition[1]&128)&&definition[1]!=(src[0xa]&3)))flags|=cursed;
+        }
+        const auto before=state();
+        buttons=0;
+        std::copy_n(src.begin(),recordSize,const_cast<uint8_t*>(original));
+        wizardry123RequestItemRecalc(from);
+        for(unsigned frame=0;frame<8&&!wizardry123ItemRecalcComplete();++frame) {
+            pcm.clear();
+            retro_run();
+        }
+        const bool completed=wizardry123ItemRecalcComplete();
+        const unsigned cacheOffsets[]{0xee1+from,0xffb+from,0x1001,0x1002};
+        uint8_t caches[4]{};
+        if(completed) {
+            for(unsigned offset:{0x26u,0x59u,0x6bu})src[offset]=original[offset];
+            for(unsigned i=0;i<4;++i)caches[i]=ram[cacheOffsets[i]];
+        }
+        wizardry123CancelItemRecalc();
+        if(!loadState(before))throw std::runtime_error("装備変更前の状態を復元できません");
+        if(!completed)return WIIZ_ITEM_UNAVAILABLE;
+        for(unsigned i=0;i<4;++i)ram[cacheOffsets[i]]=caches[i];
+    } else if(action==WIIZ_ITEM_MOVE_UP||action==WIIZ_ITEM_MOVE_DOWN) {
+        const unsigned row=action==WIIZ_ITEM_MOVE_UP?item-1:item+1;
+        if(row>=n)return WIIZ_ITEM_UNAVAILABLE;
+        std::swap(src[itemFlags+item],src[itemFlags+row]);
+        std::swap(src[itemIds+item],src[itemIds+row]);
+    } else if(action==WIIZ_ITEM_GIVE||action==WIIZ_ITEM_DELETE) {
+        if(flags&(equipped|cursed))return WIIZ_ITEM_EQUIPPED;
+        if(action==WIIZ_ITEM_GIVE) {
+            if(m==itemLimit)return WIIZ_ITEM_FULL;
+            std::copy_n(recipient,recordSize,dst.begin());
+            dst[itemFlags+m]=flags;
+            dst[itemIds+m]=id;
+            ++dst[itemCount];
+            moved=true;
+        }
+        std::move(src.begin()+itemFlags+item+1,src.begin()+itemFlags+n,src.begin()+itemFlags+item);
+        std::move(src.begin()+itemIds+item+1,src.begin()+itemIds+n,src.begin()+itemIds+item);
+        src[itemFlags+n-1]=src[itemIds+n-1]=0;
+        --src[itemCount];
+    } else return WIIZ_ITEM_UNAVAILABLE;
+    writeWizardry123Record(fromSlot,src);
+    if(moved)writeWizardry123Record(toSlot,dst);
     return WIIZ_ITEM_MOVED;
 }
 #endif
