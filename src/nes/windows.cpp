@@ -425,6 +425,8 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
     unsigned gameOptions=core?wiiz_core_ff_options(core.get()):0;
     bool dq3PersonalitySupported=false;
     bool dq3IntroSupported=false;
+    bool maxBonusSupported=assists;
+    unsigned effectsSupported=assists?7:0;
     bool logoSupported=assists;
     bool mixedPartySupported=assists;
     bool mpCostSupported=assists;
@@ -434,6 +436,8 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
         gameOptions=sfc->gameOptionsSupported();
         dq3PersonalitySupported=sfc->dq3PersonalitySupported();
         dq3IntroSupported=sfc->dq3IntroSupported();
+        maxBonusSupported=sfc->maxBonusSupported();
+        effectsSupported=sfc->effectsSupported();
         logoSupported=sfc->skipLogoSupported();
         mixedPartySupported=sfc->mixedPartySupported();
         mpCostSupported=sfc->mpCostSupported();
@@ -442,16 +446,14 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
     if(experience)addOption(L"経験値倍率",L"experience_multiplier",1,true);
     if(gold)addOption(experience?L"お金倍率":L"ギル倍率",L"gold_multiplier",1,true);
     if(dq3IntroSupported)addOption(L"性格診断スキップ",L"skip_personality");
-    if(assists)addOption(L"作成ボーナス最大",L"max_bonus");
+    if(maxBonusSupported)addOption(L"作成ボーナス最大",L"max_bonus");
     if(mixedPartySupported)addOption(L"善悪混合",L"mixed_party");
     if(logoSupported)addOption(L"起動ロゴスキップ",L"skip_logo",1);
     if(mpCostSupported)addOption(L"MP消費なし",L"no_mp_cost");
-    if(assists) {
-        addOption(L"常時灯り",L"light");
-        addOption(L"常時保護",L"protection");
-        addOption(L"常時識別",L"identify");
-        if(sfcMode)addOption(L"常時浮遊",L"levitate");
-    }
+    if(effectsSupported&1)addOption(L"常時灯り",L"light");
+    if(effectsSupported&2)addOption(L"常時保護",L"protection");
+    if(effectsSupported&4)addOption(L"常時識別",L"identify");
+    if(effectsSupported&8)addOption(L"常時浮遊",L"levitate");
     const wchar_t* const ffLabels[]={gameOptions==3?L"武器・魔法の熟練度最大":L"ジョブ熟練度最大",
                                     L"MP消費なし",L"キャパシティ消費なし"};
     const wchar_t* const dqLabels[]={L"仲間加入率アップ",L"ドロップ確率アップ",L"装備制限解除",
@@ -479,10 +481,8 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
             if(logoSupported)sfc->setSkipLogo(skipLogo);
             if(mixedPartySupported)sfc->setMixedParty(value(L"mixed_party")!=0);
             if(mpCostSupported)sfc->setNoMpCost(value(L"no_mp_cost")!=0);
-            if(assists) {
-                sfc->setMaxBonus(value(L"max_bonus")!=0);
-                sfc->setEffects(effects);
-            }
+            if(maxBonusSupported)sfc->setMaxBonus(value(L"max_bonus")!=0);
+            if(effectsSupported)sfc->setEffects(effects);
             if(gameOptions)sfc->setGameOptions(flags);
             return;
         }
@@ -694,7 +694,7 @@ std::optional<WindowsRom> runConsole(HWND window, const fs::path& rom, std::vect
                             (pressed[Left]?32:0)|(pressed[Up]?64:0)|(pressed[Down]?128:0)|
                             (pressed[FloorUp]?256:0)|(pressed[FloorDown]?512:0);
                         if(sfc->mapKey(keys)) {
-                            if(accessState(1,false)&&sfc->moveMap()) {
+                            if(sfc->mapMoveCanStart()&&accessState(1,false)&&sfc->moveMap()) {
                                 overlay=Overlay::Game;
                                 releaseGame=true;
                             } else status=L"現在は移動できません";

@@ -82,6 +82,11 @@ namespace gambatte
             return memptrs_.romdata(area);
          }
 
+         unsigned romOffset(unsigned address) const
+         {
+            return static_cast<unsigned>(romdata(address >> 14) + address - memptrs_.romdata());
+         }
+
          unsigned char * wramdata(unsigned area) const
          {
             return memptrs_.wramdata(area);

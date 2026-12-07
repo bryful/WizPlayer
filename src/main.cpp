@@ -81,9 +81,12 @@ void drawWindowMenu(HDC dc, const RECT& client, const std::wstring& title,
     DeleteObject(font);
 }
 
+constexpr const wchar_t* gaidenEffectNames[]={L"常時ロミルワ",L"常時 保護",L"常時 識別"};
+constexpr const wchar_t* gaidenEffectSettings[]={L"light",L"protection",L"identify"};
+
 void render(HWND window, const std::array<gambatte::video_pixel_t,160*144>& pixels,
             const BITMAPINFO& bitmap, bool menu, int row, int slot, bool swap, bool swapXY,
-            const std::wstring& status, const fs::path& saves, const fs::path& rom,bool skipLogo,int speedHalf,int crtMode,const RewardSupport& rewards,const CreationSupport& creation,const MpSupport& mp,const PartySupport& party,const Dq3Personality& personality,bool characterMenu,const SpellCharacter& selectedCharacter,SpellSupport& spells,gambatte::GB& gb,ItemMenu& items) {
+            const std::wstring& status, const fs::path& saves, const fs::path& rom,bool skipLogo,int speedHalf,int crtMode,const RewardSupport& rewards,const CreationSupport& creation,const MpSupport& mp,const PartySupport& party,const Dq3Personality& personality,const GaidenEffects& effects,bool characterMenu,const SpellCharacter& selectedCharacter,SpellSupport& spells,gambatte::GB& gb,ItemMenu& items) {
     RECT r; GetClientRect(window,&r);
     if (r.right <= 0 || r.bottom <= 0) return;
     const LONG contentBottom=std::max(1L,r.bottom-44);
@@ -108,6 +111,11 @@ void render(HWND window, const std::array<gambatte::video_pixel_t,160*144>& pixe
             lines.push_back(std::wstring(L"性格診断スキップ : ")+(personality.enabled()?L"ON":L"OFF"));
             const int current=personality.current(gb);
             lines.push_back(std::wstring(L"勇者の性格 : ")+(current>=0?Dq3Personality::names[current]:L"冒険中に変更可"));
+        }
+        if(effects.supported())for(unsigned i=0;i<std::size(gaidenEffectNames);++i){
+            const unsigned bit=1u<<i;
+            lines.push_back(std::wstring(gaidenEffectNames[i])+L" : "+
+                ((effects.supported()&bit)?((effects.enabled()&bit)?L"ON":L"OFF"):L"対象外"));
         }
         if(characterMenu){
             auto choice=[](int index,const auto& labels){
@@ -286,6 +294,10 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
     turbo.mp().enable(noMpCost);
     bool mixedParty=setting(L"support",L"mixed_party",0)!=0;
     turbo.party().enable(mixedParty);
+    unsigned gaidenEffects=0;
+    for(unsigned i=0;i<std::size(gaidenEffectSettings);++i)
+        if(setting(L"support",gaidenEffectSettings[i],0))gaidenEffects|=1u<<i;
+    turbo.effects().set(gaidenEffects&turbo.effects().supported());
     int speedHalf=setting(L"play",L"speed_half",2);
     if(!turbo.speed(speedHalf))speedHalf=2;
     std::cout<<"Profile: "<<profile.name<<" | boot frames skipped: "<<skipped.frames<<"\n";
@@ -321,6 +333,8 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
         if(!WritePrivateProfileStringW(L"support",L"max_bonus",maxBonus?L"1":L"0",settings.c_str()))notice(L"設定の保存に失敗しました");
         if(!WritePrivateProfileStringW(L"support",L"no_mp_cost",noMpCost?L"1":L"0",settings.c_str()))notice(L"設定の保存に失敗しました");
         if(!WritePrivateProfileStringW(L"support",L"mixed_party",mixedParty?L"1":L"0",settings.c_str()))notice(L"設定の保存に失敗しました");
+        for(unsigned i=0;i<std::size(gaidenEffectSettings);++i)
+            if(!WritePrivateProfileStringW(L"support",gaidenEffectSettings[i],(gaidenEffects&(1u<<i))?L"1":L"0",settings.c_str()))notice(L"設定の保存に失敗しました");
     };
     auto stateAction=[&](int chosen,bool load) {
         auto path=saves/rom.stem(); path+=L".slot"+std::to_wstring(chosen)+L".state";
@@ -454,7 +468,7 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
             }
           }else{
             auto& personality=turbo.personality();
-            const int menuRows=personality.supported()?21:19;
+            const int menuRows=personality.supported()?21:turbo.effects().supported()?19+std::size(gaidenEffectNames):19;
             if(pressed[Up]) row=(row+menuRows-1)%menuRows;
             if(pressed[Down]) row=(row+1)%menuRows;
             if(row==19&&(pressed[Left]||pressed[Right]||pressed[Confirm]))
@@ -500,6 +514,14 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
                 if(turbo.party().enable(!mixedParty)){mixedParty=!mixedParty;persist();}
                 else notice(L"善悪混合は対応版の外伝1〜3・GBC版Wizardry1〜3で使用できます");
             }
+            if(row>=19&&turbo.effects().supported()&&(pressed[Left]||pressed[Right])){
+                const unsigned bit=1u<<(row-19);
+                if(turbo.effects().supported()&bit){
+                    gaidenEffects^=bit;
+                    turbo.effects().set(gaidenEffects&turbo.effects().supported());
+                    persist();
+                }
+            }
             if(pressed[Confirm]) {
                 if(row==17){if(items.show(*gb,turbo.spells())){menu=false;releaseGame=true;audio.clear();}else notice(L"アイテム編集には１人以上のパーティーが必要です（戦闘・データ更新中は不可）");}
                 if(row==15){if(dungeonMap.browse(*gb)){menu=false;releaseGame=true;audio.clear();}else notice(L"マップは対応するウィザードリィの迷宮・キャンプ中に使用できます");}
@@ -515,6 +537,7 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
                         dungeonMap.attach(romData);items.attach(romData);turbo.attach(*gb,romData,profile);if(!turbo.speed(speedHalf))speedHalf=2;audio.clear();
                         turbo.rewards().set(turbo.rewards().experienceSupported()?experienceMultiplier:1,turbo.rewards().goldSupported()?goldMultiplier:1);
                         turbo.creation().enable(maxBonus);turbo.mp().enable(noMpCost);turbo.party().enable(mixedParty);
+                        turbo.effects().set(gaidenEffects&turbo.effects().supported());
                         menu=false; row=0; releaseGame=true;
 
                     } catch(const std::exception& e) {
@@ -539,7 +562,7 @@ std::optional<WindowsRom> runGb(HWND window, fs::path rom, std::vector<char> rom
         if(!menu&&!dungeonMap.open&&!items.open) {unsigned held=input.value;unsigned samples=turbo.run(held,input.value,pixels,sound);audio.push(sound.data(),samples);}
         if(std::chrono::steady_clock::now()>statusUntil) status.clear();
         auto display=pixels;if(dungeonMap.open)drawDungeonMap(dungeonMap,*gb,display,true);
-        if(!IsIconic(window)) render(window,display,bitmap,menu,characterMenu?characterRow:row,slot,swap,swapXY,status,saves,rom,skipLogo,speedHalf,dungeonMap.open||items.open?0:crtMode,turbo.rewards(),turbo.creation(),turbo.mp(),turbo.party(),turbo.personality(),characterMenu,selectedCharacter,turbo.spells(),*gb,items);
+        if(!IsIconic(window)) render(window,display,bitmap,menu,characterMenu?characterRow:row,slot,swap,swapXY,status,saves,rom,skipLogo,speedHalf,dungeonMap.open||items.open?0:crtMode,turbo.rewards(),turbo.creation(),turbo.mp(),turbo.party(),turbo.personality(),turbo.effects(),characterMenu,selectedCharacter,turbo.spells(),*gb,items);
         deadline+=std::chrono::nanoseconds(16742706); std::this_thread::sleep_until(deadline);
         auto now=std::chrono::steady_clock::now(); if(now-lastFlush>std::chrono::seconds(10)) {
             try { flush(); } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; notice(L"通常セーブの保存に失敗しました"); } lastFlush=now;

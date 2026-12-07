@@ -103,6 +103,7 @@ void GB::setInputGetter(InputGetter *getInput) {
 	p_->cpu.setInputGetter(getInput);
 }
 void GB::setWriteFilter(WriteFilter filter,void* userdata){p_->cpu.writeFilter=filter;p_->cpu.writeFilterData=userdata;}
+void GB::setWramLoadFilter(WramLoadFilter filter, void* userdata){p_->cpu.wramLoadFilter=filter;p_->cpu.wramLoadFilterData=userdata;}
 GB::CpuRegisters GB::cpuRegisters() const{return p_->cpu.registers();}
 unsigned GB::mappedRomByte(unsigned address) const{return p_->cpu.mappedRomByte(address);}
 

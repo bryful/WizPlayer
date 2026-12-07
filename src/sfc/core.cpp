@@ -9,6 +9,7 @@
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
 #include "apu/apu.h"
 extern "C" void wizardrySetAudioTiming(bool supported,int speedup);
+extern "C" void wizardryVSetRepeatFrame(bool extraFrame);
 #endif
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
 #include "memmap.h"
@@ -18,6 +19,8 @@ extern "C" void wizardrySetAudioTiming(bool supported,int speedup);
 #include "wizardry123_assists.h"
 #include "wizardry123_characters.h"
 #include "wizardry123_inventory.h"
+#include "wizardry123_map.h"
+#include "../wizardry_grid.h"
 #endif
 #include <array>
 #include <cmath>
@@ -42,6 +45,11 @@ extern "C" bool wizardry123ItemRecalcComplete();
 extern "C" void wizardry123CancelItemRecalc();
 extern "C" void sfcSetRewardFactors(unsigned profile,unsigned experience,unsigned gold);
 extern "C" void wiizvAssistGameChanged(bool supported);
+extern "C" void wizardry123SetMaxBonus(bool enabled);
+extern "C" void wizardry123SetEffects(unsigned mask);
+extern "C" void wizardry123RequestMove(unsigned x,unsigned y,unsigned floor);
+extern "C" unsigned wizardry123MoveResult();
+extern "C" void wizardry123CancelMove();
 extern "C" bool wiizv_set_effects(unsigned mask);
 extern "C" bool wiizv_set_max_bonus(bool enabled);
 extern "C" bool wiizv_set_skip_logo(bool enabled);
@@ -215,14 +223,14 @@ bool SfcCore::load() {
         setDq3IntroSkip(dq3SkipIntro);
     }
     wiizvAssistGameChanged(assistsSupported());
+    if(maxBonusSupported())setMaxBonus(maxBonus);
+    if(effectsSupported())setEffects(effects);
     if(wizardry123LogoProfile)setSkipLogo(skipLogo);
     if(wizardry123MixedPartyProfile)setMixedParty(mixedParty);
     if(wizardry123MpProfile)setNoMpCost(noMpCost);
     if(assistsSupported()) {
-        wiizv_set_max_bonus(maxBonus);
         wiizv_set_mixed_alignment(mixedParty);
         wiizv_set_skip_logo(skipLogo);
-        wiizv_set_effects(effects|(noMpCost?16:0));
     }
 #endif
     retro_set_controller_port_device(0,RETRO_DEVICE_JOYPAD);
@@ -238,9 +246,6 @@ bool SfcCore::load() {
 
 SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBootLogo) : rom(std::move(data)) {
     const auto profile=identifySfcGame(rom);
-#if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
-    continuousDirectionalInput=profile.game==SfcGame::DragonQuest3;
-#endif
     if (profile.game!=SfcGame::Unknown) {
         rom.erase(rom.begin(),rom.begin()+profile.copierHeader);
     } else {
@@ -254,6 +259,9 @@ SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBo
     wizardry123LogoProfile=profile.game==SfcGame::Wizardry123 && wizardry123LogoProfileMatches(rom);
     if(profile.game==SfcGame::Wizardry123) {
         const auto* bytes=reinterpret_cast<const uint8_t*>(rom.data());
+        wizardry123MapProfile=wizardry123::mapMatches(rom);
+        wizardry123BonusProfile=wizardry123::creationBonusMatches(bytes,rom.size());
+        wizardry123EffectsProfile=wizardry123::effectsMatch(bytes,rom.size());
         wizardry123MixedPartyProfile=wizardry123::mixedPartyMatches(bytes,rom.size());
         wizardry123MpProfile=wizardry123::mpCostMatches(bytes,rom.size());
         wizardry123CharacterProfile=wizardry123::characterProfileMatches(bytes,rom.size());
@@ -281,6 +289,9 @@ SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBo
         rewardProfile=RewardProfile::Wizardry123;
     if(wizardryMapProfile(rom)) {
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
+        constexpr unsigned char directionRepeat[]={0xf6,0x10,0xf0,0x0e,0xb5,0x10,0xc9,0x10,
+            0xd0,0x0b,0xa9,0x0b,0x95,0x10,0xe0,0x04,0xb0,0x03,0xee,0x18,0x00,0xca};
+        wizardryVRepeatProfile=std::memcmp(rom.data()+0x1ca,directionRepeat,sizeof(directionRepeat))==0;
         constexpr unsigned char soundUpload[]={0xa9,0xfc,0x8d,0x40,0x21,0xad,0x40,0x21,0xc9,0x20,0xd0,0xf9};
         constexpr unsigned char driverUpload[]={0xa9,0xfe,0x8d,0x43,0x21,0xad,0x40,0x21,0xc9,0x3c,0xd0,0xf9};
         wizardryAudioProfile=std::memcmp(rom.data()+0x50130,soundUpload,sizeof(soundUpload))==0 &&
@@ -380,35 +391,33 @@ void SfcCore::step(unsigned inputButtons) {
     frameRemainder+=speedHalf;
     const unsigned frames=frameRemainder/2;
     frameRemainder%=2;
-    // DQIII uses continuous directional input for walking.
+    // Let the game read held directions on every emulated frame.
     constexpr unsigned directionMask=0xf0;
-    const unsigned heldDirections=continuousDirectionalInput?inputButtons&directionMask:0;
+    const unsigned heldDirections=inputButtons&directionMask;
     const unsigned pulsedButtons=inputButtons&~heldDirections;
     if(speedHalf>2) {
-        // Count repeat delays in host frames and keep each press visible for
-        // two game frames, including when a host frame runs ten game frames.
-        for(unsigned i=0;i<inputPulses.size();++i) {
-            const unsigned mask=1u<<i;
-            auto& pulse=inputPulses[i];
-            if(!(pulsedButtons&mask))continue;
-            if(!(heldButtons&mask))pulse={2,18};
-            else if(i>=4&&i<=7&&--pulse.repeatTicks==0)pulse={2,6};
+        // Keep each new action-button press visible for two game frames.
+        const unsigned newlyPressed=pulsedButtons&~heldButtons;
+        for(unsigned bit=0;bit<inputPulseFrames.size();++bit) {
+            if(newlyPressed&(1u<<bit))inputPulseFrames[bit]=2;
         }
         heldButtons=pulsedButtons;
     }
     for(unsigned i=0;i<frames;++i) {
         if(speedHalf>2) {
             buttons=heldDirections;
-            for(unsigned bit=0;bit<inputPulses.size();++bit) {
-                auto& pulse=inputPulses[bit];
-                if(!pulse.frames)continue;
+            for(unsigned bit=0;bit<inputPulseFrames.size();++bit) {
+                auto& remaining=inputPulseFrames[bit];
+                if(!remaining)continue;
                 buttons|=1u<<bit;
-                --pulse.frames;
+                --remaining;
             }
         }
         renderVideo=i+1==frames;
+        if(wizardryVRepeatProfile)wizardryVSetRepeatFrame(i!=0);
         retro_run();
     }
+    if(wizardryVRepeatProfile)wizardryVSetRepeatFrame(false);
     renderVideo=true;
 #else
     retro_run();
@@ -418,7 +427,7 @@ void SfcCore::step(unsigned inputButtons) {
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
 void SfcCore::clearInputPulses() {
     heldButtons=0;
-    inputPulses={};
+    inputPulseFrames={};
 }
 
 void SfcCore::applySpeed() {
@@ -491,7 +500,11 @@ bool SfcCore::setRewards(unsigned experience,unsigned gold) {
 }
 
 bool SfcCore::setMaxBonus(bool enabled) {
-    if(active!=this || !assistsSupported())return false;
+    if(active!=this || !maxBonusSupported())return false;
+    if(wizardry123BonusProfile) {
+        wizardry123SetMaxBonus(maxBonus=enabled);
+        return true;
+    }
     return wiizv_set_max_bonus(maxBonus=enabled);
 }
 
@@ -554,9 +567,19 @@ bool SfcCore::setNoMpCost(bool enabled) {
     return wiizv_set_effects(effects|(noMpCost?16:0));
 }
 
+unsigned SfcCore::effectsSupported()const {
+    if(wizardry123EffectsProfile)return wizardry123::allEffects;
+    return assistsSupported()?15:0;
+}
+
 bool SfcCore::setEffects(unsigned mask) {
-    if(active!=this || !assistsSupported() || mask>15)return false;
+    const unsigned supported=effectsSupported();
+    if(active!=this || !supported || (mask&~supported))return false;
     effects=mask;
+    if(wizardry123EffectsProfile) {
+        wizardry123SetEffects(mask);
+        return true;
+    }
     return wiizv_set_effects(effects|(noMpCost?16:0));
 }
 
@@ -568,9 +591,20 @@ bool SfcCore::setGameOptions(unsigned flags) {
 }
 
 bool SfcCore::openMap() {
-    if(active!=this||mapPages.front().empty()||(!wiizv_can_move()&&!wiizv_can_leave_camp()))return false;
+    if(active!=this)return false;
     const auto* ram=systemRam();
     if(!ram)return false;
+    if(wizardry123MapProfile) {
+        const unsigned scenario=ram[wizardry123::scenarioAddress];
+        if(!scenario||scenario>wizardry123::floorCount.size()||wizardry123::mapInBattle(ram))return false;
+        const unsigned floor=ram[wizardry123::mapFloorAddress];
+        mapPage=floor&&floor<=wizardry123::floorCount[scenario-1]?floor-1:0;
+        mapX=ram[wizardry123::mapXAddress]%20;
+        mapY=ram[wizardry123::mapYAddress]%20;
+        mapOpen=true;
+        return true;
+    }
+    if(mapPages.front().empty()||(!wiizv_can_move()&&!wiizv_can_leave_camp()))return false;
     const auto first=std::find(mapFloors.begin(),mapFloors.end(),ram[0xb7]);
     if(first==mapFloors.end())return false;
     mapPage=static_cast<int>(first-mapFloors.begin());
@@ -594,6 +628,13 @@ bool SfcCore::mapKey(unsigned bits) {
     if(!mapOpen)return false;
     if(bits&2){closeMap();return false;}
     const int pageDelta=((bits&(512|8))!=0)-((bits&(256|4))!=0);
+    if(wizardry123MapProfile) {
+        const int floors=wizardry123::floorCount[systemRam()[wizardry123::scenarioAddress]-1];
+        mapPage=(mapPage+pageDelta+floors)%floors;
+        mapX=(mapX+20+((bits&16)!=0)-((bits&32)!=0))%20;
+        mapY=(mapY+20+((bits&64)!=0)-((bits&128)!=0))%20;
+        return (bits&1)!=0;
+    }
     if(pageDelta) {
         // B1-1～B8-1の後に、B1-2、B8-2～B8-4を並べる。
         constexpr std::array<int,mapFloors.size()> pageOrder{0,2,3,4,5,6,7,8,1,9,10,11};
@@ -626,7 +667,50 @@ bool SfcCore::mapKey(unsigned bits) {
     return (bits&1)&&findSfcDungeonCell(cells,mapX,mapY);
 }
 
+bool SfcCore::mapMoveCanStart()const {
+    if(active!=this||!mapOpen)return false;
+    if(!wizardry123MapProfile)return wiizv_can_move()||wiizv_can_leave_camp();
+    const auto* ram=systemRam();
+    return ram&&!wizardry123::mapInBattle(ram)&&ram[wizardry123::mapFloorAddress]&&
+        ram[0x1b27]&&ram[0x1b27]<=6;
+}
+
 bool SfcCore::moveMap() {
+    if(wizardry123MapProfile) {
+        if(!mapMoveCanStart())return false;
+        const auto* ram=systemRam();
+        const auto before=state();
+        auto beforePixels=pixels;
+        const auto restore=[&] {
+            wizardry123CancelMove();
+            buttons=0;
+            pcm.clear();
+            pixels.swap(beforePixels);
+            if(!loadState(before))throw std::runtime_error("移動前の状態を復元できません");
+        };
+        wizardry123RequestMove(mapX,mapY,selectedFloor());
+        try {
+            for(unsigned frame=0;frame<360;++frame) {
+                const bool camp=!(ram[0x57]&0x10);
+                buttons=wizardry123MoveResult()==1&&camp&&frame%16>=3&&frame%16<6?2:0;
+                pcm.clear();
+                retro_run();
+                if(wizardry123MoveResult()!=3)continue;
+                if(ram[wizardry123::mapXAddress]!=mapX||ram[wizardry123::mapYAddress]!=mapY||
+                   ram[wizardry123::mapFloorAddress]!=selectedFloor())break;
+                wizardry123CancelMove();
+                closeMap();
+                pcm.clear();
+                audioPhase=0;
+                return true;
+            }
+        } catch(...) {
+            restore();
+            throw;
+        }
+        restore();
+        return false;
+    }
     const bool fromCamp=active==this&&wiizv_can_leave_camp();
     if(active!=this||!mapOpen||!findSfcDungeonCell(mapPages[mapPage],mapX,mapY)||
        (!fromCamp&&!wiizv_can_move()))return false;
@@ -675,6 +759,22 @@ bool SfcCore::moveMap() {
 
 std::vector<uint32_t> SfcCore::mapFrame()const {
     if(!mapOpen)return pixels;
+    if(wizardry123MapProfile) {
+        using namespace wizardry123;
+        const auto* ram=systemRam();
+        const unsigned scenario=ram[scenarioAddress]-1;
+        const unsigned floor=selectedFloor();
+        const auto* walls=reinterpret_cast<const uint8_t*>(rom.data()+mapOffset(rom.data(),scenario,floor));
+        const auto* explored=ram+exploredBase+(floor-1)*50;
+        const unsigned position=ram[mapXAddress]|(ram[mapYAddress]<<8)|
+            (ram[mapFloorAddress]<<16)|(static_cast<unsigned>(ram[mapFacingAddress])<<24);
+        std::vector<uint32_t> frame(width*height);
+        renderWizardryGrid(walls,[=](int x,int y) {
+            const unsigned i=y*20+x;
+            return (explored[i/8]&(1u<<(i%8)))!=0;
+        },position,floor,mapX,mapY,frame.data(),width,height);
+        return frame;
+    }
     const auto& cells=mapPages[mapPage];
     const int mapFloor=selectedFloor();
     const auto* ram=systemRam();

@@ -7,6 +7,7 @@
 #include "mp_support.h"
 #include "party_support.h"
 #include "dq3_personality.h"
+#include "gaiden_effects.h"
 
 class TurboRunner {
     gambatte::GB* main_=nullptr;
@@ -23,8 +24,8 @@ class TurboRunner {
     MpSupport mp_;
     PartySupport party_;
     Dq3Personality personality_;
+    GaidenEffects effects_;
     unsigned dqSong_=255;
-    unsigned walkingDirection_=0,scrollHold_=0;
     static constexpr bool validSpeed(unsigned value) {
         return value==2||value==3||value==4||value==6||value==8
 #if defined(__ANDROID__) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
@@ -32,10 +33,10 @@ class TurboRunner {
 #endif
             ;
     }
-    std::array<unsigned,8> repeatAt_{};
-    std::array<unsigned,8> pressFrames_{};
+    std::array<unsigned,4> repeatAt_{};
+    std::array<unsigned,4> pressFrames_{};
     static std::vector<char> coreState(gambatte::GB& core){std::vector<char> data(core.stateSize());core.saveState(data.data());return data;}
-    void clearRepeat(){previous_=tick_=0;walkingDirection_=scrollHold_=0;repeatAt_.fill(0);pressFrames_.fill(0);}
+    void clearRepeat(){previous_=tick_=0;repeatAt_.fill(0);pressFrames_.fill(0);}
     static unsigned read32(const std::vector<char>& data,size_t offset){
         unsigned value=0;for(unsigned i=0;i<4;i++)value|=static_cast<unsigned>(static_cast<unsigned char>(data[offset+i]))<<(i*8);return value;
     }
@@ -102,7 +103,7 @@ class TurboRunner {
     }
 public:
     ~TurboRunner(){detach();}
-    void detach(){personality_.cancel();party_.detach();if(main_)main_->setWriteFilter(nullptr,nullptr);main_=nullptr;music_.reset();}
+    void detach(){effects_.detach();personality_.cancel();party_.detach();if(main_)main_->setWriteFilter(nullptr,nullptr);main_=nullptr;music_.reset();}
     void attach(gambatte::GB& main,const std::vector<char>& rom,GameProfile profile){
         detach();main_=&main;gameId_=profile.id;rom_.clear();halfSpeed_=2;remainder_=0;effectCommands_=musicCommands_=0;clearRepeat();
         driver_=MusicPlayer::driver(rom);dqSong_=255;
@@ -112,6 +113,7 @@ public:
         mp_.attach(rom);
         party_.attach(main,rom);
         personality_.attach(rom);
+        effects_.attach(main,profile.id,rom.size());
         spells_.resync(main);
         if(MusicPlayer::supported(rom))rom_=rom;
         if(!rom_.empty()||rewards_.supported()||creation_.supported()||spells_.supported()||mp_.supported()||party_.supported()||personality_.supported())main_->setWriteFilter(command,this);
@@ -133,6 +135,7 @@ public:
     MpSupport& mp(){return mp_;}
     PartySupport& party(){return party_;}
     Dq3Personality& personality(){return personality_;}
+    GaidenEffects& effects(){return effects_;}
     void resetInput(){clearRepeat();}
     void restartAudio(bool force=false){
         bool needed=force||music_!=nullptr;
@@ -190,39 +193,24 @@ public:
             return 0;
         }
         ++tick_;unsigned due=held&~previous_;
-        for(unsigned i=0;i<8;i++){
+        for(unsigned i=0;i<repeatAt_.size();i++){
             unsigned bit=1u<<i;
             if(!(held&bit)||!(previous_&bit))repeatAt_[i]=tick_+12;
             else if(tick_>=repeatAt_[i]){due|=bit;repeatAt_[i]=tick_+6;}
         }
         previous_=held;remainder_+=halfSpeed_;int frames=remainder_/2;remainder_%=2;
-        unsigned direction=held&240;
-        if(driver_.dq&&scrollHold_){
-            unsigned released=walkingDirection_&~direction;
-            for(unsigned b=4;b<8;b++)if(released&(1u<<b))pressFrames_[b]=0;
-        }
-        if(direction!=walkingDirection_||(held&15))scrollHold_=0;
-        walkingDirection_=direction;
-        // A single emulated frame can miss the game's input scan during screen
-        // transitions. Keep each press visible for four game frames, while
-        // scheduling repeats on the unchanged real-time clock above.
-        for(unsigned b=0;b<8;b++)if(due&(1u<<b))pressFrames_[b]=4;
+        constexpr unsigned directionMask=gambatte::InputGetter::RIGHT|gambatte::InputGetter::LEFT|
+            gambatte::InputGetter::UP|gambatte::InputGetter::DOWN;
+        // Keep action-button presses visible across short input scan gaps.
+        for(unsigned b=0;b<pressFrames_.size();b++)if(due&(1u<<b))pressFrames_[b]=4;
         unsigned samples=0;
         for(int i=0;i<frames;i++){
-            input=0;
-            for(unsigned b=0;b<8;b++)if(pressFrames_[b]){input|=1u<<b;--pressFrames_[b];}
-            // DQ3 walks smoothly only while the direction remains held.
-            // Continue a confirmed scrolling movement; expire after four
-            // stationary game frames so menus retain the normal repeat rate.
-            if(driver_.dq&&scrollHold_){input|=direction;--scrollHold_;}
+            input=held&directionMask;
+            for(unsigned b=0;b<pressFrames_.size();b++)if(pressFrames_[b]){input|=1u<<b;--pressFrames_[b];}
             if(halfSpeed_==2)input=held;
-            auto io=static_cast<unsigned char*>(main_->zeropage_ptr());
-            unsigned scrollX=io[-0x3d],scrollY=io[-0x3e];
             samples=35112;
             main_->runFor(pixels.data(),160,sound.data(),sound.size(),samples);
             if(personality_.busy())break;
-            if(driver_.dq&&direction&&!(held&15)&&(input&direction)&&
-                (scrollX!=io[-0x3d]||scrollY!=io[-0x3e]))scrollHold_=4;
         }
         if(music_)samples=music_->run(sound);
         return samples;

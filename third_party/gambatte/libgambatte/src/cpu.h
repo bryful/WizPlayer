@@ -37,6 +37,8 @@ class CPU {
 public:
     GB::WriteFilter writeFilter = 0;
     void* writeFilterData = 0;
+    GB::WramLoadFilter wramLoadFilter = 0;
+    void* wramLoadFilterData = 0;
     GB::CpuRegisters registers() const { return {pc_,sp,unsigned(h)*256+l,unsigned(d)*256+e}; }
 	CPU();
 	long runFor(unsigned long cycles);

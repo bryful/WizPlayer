@@ -65,6 +65,7 @@ public:
    void *rombank0_ptr() const { return cart_.romdata(0); }
    void *rombank1_ptr() const { return cart_.romdata(0) + 0x4000; }
    unsigned mappedRomByte(unsigned address) const { return address < 0x8000 && cart_.loaded() ? cart_.romdata(address >> 14)[address] : 0xff; }
+   unsigned mappedRomOffset(unsigned address) const { return cart_.romOffset(address); }
    void *zeropage_ptr() const { return (void*)(ioamhram_ + 0x0180); }
    void *oamram_ptr() const { return (void*)ioamhram_; }
 #else

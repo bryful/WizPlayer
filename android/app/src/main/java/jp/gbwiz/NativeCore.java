@@ -14,6 +14,7 @@ final class NativeCore {
     static native boolean sfcAvailable();
     static native long openSfc(byte[] rom,byte[] ram,boolean skipLogo);
     static native int effectsSupported(long core);
+    static native boolean gaidenEffectsSupported(long core);
     static native boolean setEffects(long core,int mask);
     static native int gameOptionsSupported(long core);
     static native boolean setGameOptions(long core,int mask);

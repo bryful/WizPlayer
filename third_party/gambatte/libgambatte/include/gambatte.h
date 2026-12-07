@@ -44,6 +44,9 @@ public:
    // GBWiz: optional CPU bus-write observation/filter for game sound commands.
    typedef bool (*WriteFilter)(void*, unsigned pc, unsigned sp, unsigned address, unsigned value);
    void setWriteFilter(WriteFilter filter, void* userdata);
+   // Optional override for WRAM reads made by LD A,(a16) in cartridge code.
+   typedef unsigned (*WramLoadFilter)(void*, unsigned romOffset, unsigned address, unsigned value);
+   void setWramLoadFilter(WramLoadFilter filter, void* userdata);
    // GBWiz: read-only registers. PC is for paused inspection; HL/DE are
    // also current inside the optional write callback (copy provenance).
    struct CpuRegisters { unsigned pc,sp,hl,de; };

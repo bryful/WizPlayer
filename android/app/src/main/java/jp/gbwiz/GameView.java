@@ -32,6 +32,7 @@ final class GameView extends View {
     boolean sfcDq3PersonalitySupported;
     String dq3Personality;
     int effects,effectsSupported,gameOptions,gameOptionsSupported;
+    boolean gaidenEffectsSupported;
     private static final String[] RACES={"人間","エルフ","ドワーフ","ノーム","ホビット","フェアリー","ドラコン","ラウルフ","ムーク","リズマン"};
     private static final String[] JOBS={"戦士","魔法使い","僧侶","盗賊","ビショップ","サムライ","ロード","ニンジャ","アルケミスト","バード","レインジャー","バルキリー"};
     private static final String[] ALIGNMENTS={"善","中立","悪"};
@@ -93,7 +94,7 @@ final class GameView extends View {
         rows[5]="MP消費なし   "+(mpSupported?"‹ "+(noMpCost?"ON":"OFF")+" ›":"対象外");
         rows[6]="善悪混合   "+(partySupported?"‹ "+(mixedParty?"ON":"OFF")+" ›":"対象外");
         rows[7]="パーティーのアイテム編集";
-        rows[8]=effectRow("常時 灯り",1);
+        rows[8]=effectRow(gaidenEffectsSupported?"常時ロミルワ":"常時 灯り",1);
         rows[9]=effectRow("常時 保護",2);
         rows[10]=effectRow("常時 識別",4);
         rows[11]=effectRow("常時 浮遊",8);

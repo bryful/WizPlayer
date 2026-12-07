@@ -411,7 +411,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_setRewards(JNIEnv
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_maxBonusSupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
 #ifdef WIZPLAYER_SFC
-    if(s.sfc)return s.sfc->assistsSupported();
+    if(s.sfc)return s.sfc->maxBonusSupported();
 #endif
     if(s.nes)return wiiz_core_wizardry_assists_supported(s.nes.get());
     return s.turbo.creation().supported();
@@ -467,10 +467,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_setMixedParty(JNI
 extern "C" JNIEXPORT jint JNICALL Java_jp_gbwiz_NativeCore_effectsSupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
 #ifdef WIZPLAYER_SFC
-    if(s.sfc)return s.sfc->assistsSupported()?15:0;
+    if(s.sfc)return s.sfc->effectsSupported();
 #endif
     if(s.nes)return wiiz_core_wizardry_assists_supported(s.nes.get())?7:0;
-    return 0;
+    return s.turbo.effects().supported();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_gaidenEffectsSupported(JNIEnv*,jclass,jlong h){
+    return get(h).turbo.effects().supported()!=0;
 }
 extern "C" JNIEXPORT jint JNICALL Java_jp_gbwiz_NativeCore_gameOptionsSupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
@@ -497,7 +500,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_setEffects(JNIEnv
     if(s.sfc)return s.sfc->setEffects(mask);
 #endif
     if(s.nes)return wiiz_core_set_wizardry_effects(s.nes.get(),mask);
-    return 0;
+    return s.turbo.effects().set(mask);
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_spellsSupported(JNIEnv*,jclass,jlong h){
     auto& s=get(h);
@@ -637,9 +640,11 @@ extern "C" JNIEXPORT void JNICALL Java_jp_gbwiz_NativeCore_reset(JNIEnv* env,jcl
 #ifdef WIZPLAYER_SFC
         if(s.sfc){s.sfc->reset();return;}
 #endif
+        const unsigned effects=s.turbo.effects().enabled();
         int speed=s.turbo.speed();unsigned exp=s.turbo.rewards().experience(),gold=s.turbo.rewards().gold();bool bonus=s.turbo.creation().enabled(),noMpCost=s.turbo.mp().enabled(),mixedParty=s.turbo.party().enabled();s.turbo.detach();s.input.buttons=0;s.core->reset();s.pixels.fill(0);
         s.skippedFrames=s.skipLogo?skipBootLogos(s.core,s.profile,s.bootRom,&s.input,s.pixels).frames:0;
         s.turbo.attach(*s.core,s.bootRom,s.profile);s.turbo.speed(speed);s.turbo.rewards().set(exp,gold);s.turbo.creation().enable(bonus);s.turbo.mp().enable(noMpCost);s.turbo.party().enable(mixedParty);s.audio.reset();
+        s.turbo.effects().set(effects);
     }catch(const std::exception& e){error(env,e.what());}
 }
 extern "C" JNIEXPORT void JNICALL Java_jp_gbwiz_NativeCore_close(JNIEnv*,jclass,jlong h) { delete reinterpret_cast<Session*>(h); }
@@ -750,6 +755,9 @@ extern "C" JNIEXPORT void JNICALL Java_jp_gbwiz_NativeCore_mapFrame(JNIEnv* env,
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_jp_gbwiz_NativeCore_mapMoveCanStart(JNIEnv*,jclass,jlong h) {
     auto& s=get(h);
+#ifdef WIZPLAYER_SFC
+    if(s.sfc)return s.sfc->mapMoveCanStart();
+#endif
     return !s.core||s.dungeonMap.inDungeon(*s.core);
 }
 // Java calls this only after the slot1 write has completed and been read back.

@@ -21,14 +21,10 @@ class SfcCore {
     unsigned speedHalf = 2;
     unsigned frameRemainder = 0;
     unsigned heldButtons = 0;
-    struct InputPulse {
-        unsigned frames = 0;
-        unsigned repeatTicks = 0;
-    };
-    std::array<InputPulse,12> inputPulses{};
+    std::array<unsigned,12> inputPulseFrames{};
     bool renderVideo = true;
     bool wizardryAudioProfile = false;
-    bool continuousDirectionalInput = false;
+    bool wizardryVRepeatProfile = false;
     void applySpeed();
     void clearInputPulses();
 #endif
@@ -53,6 +49,9 @@ class SfcCore {
     bool dqOptionProfile=false;
     bool assistProfile=false;
     bool wizardry123LogoProfile=false;
+    bool wizardry123BonusProfile=false;
+    bool wizardry123EffectsProfile=false;
+    bool wizardry123MapProfile=false;
     bool wizardry123MixedPartyProfile=false;
     bool wizardry123MpProfile=false;
     bool wizardry123CharacterProfile=false;
@@ -93,6 +92,8 @@ public:
     bool rewardsSupported()const{return rewardProfile!=RewardProfile::None;}
     bool setRewards(unsigned experience,unsigned gold);
     bool assistsSupported()const{return assistProfile;}
+    bool maxBonusSupported()const{return assistProfile||wizardry123BonusProfile;}
+    unsigned effectsSupported()const;
     bool mixedPartySupported()const{return assistProfile||wizardry123MixedPartyProfile;}
     bool mpCostSupported()const{return assistProfile||wizardry123MpProfile;}
     bool noMpCostEnabled()const{return noMpCost;}
@@ -112,14 +113,15 @@ public:
     bool setGameOptions(unsigned flags);
     void closeMap(){mapOpen=false;}
     bool mapIsOpen()const{return mapOpen;}
-    int selectedFloor()const{return mapOpen?mapFloors[mapPage]:0;}
+    int selectedFloor()const{return mapOpen?(wizardry123MapProfile?mapPage+1:mapFloors[mapPage]):0;}
     int selectedRegion()const{
-        if(!mapOpen)return 0;
+        if(!mapOpen||wizardry123MapProfile)return 0;
         if(mapPage<2)return mapPage+1;
         return mapPage>=8?mapPage-7:0;
     }
     bool mapKey(unsigned bits);
     bool moveMap();
+    bool mapMoveCanStart()const;
     std::vector<uint32_t> mapFrame()const;
     bool characterEditorSupported()const{return itemProfile||wizardry123CharacterProfile;}
     bool canEditCharacters()const;

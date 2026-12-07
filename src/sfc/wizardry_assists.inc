@@ -1,4 +1,8 @@
+#include "wizardry123_assists.h"
+
 static bool wiizvAssistProfile;
+static bool wizardry123MaximumBonus;
+static unsigned wizardry123Effects;
 static unsigned wiizvEffectMask;
 static bool wiizvMaximumBonus, wiizvSkipMakerLogo, wiizvMixedAlignment;
 
@@ -7,6 +11,43 @@ extern "C" void wiizvAssistGameChanged(bool supported)
     wiizvAssistProfile = supported;
     wiizvEffectMask = 0;
     wiizvMaximumBonus = wiizvSkipMakerLogo = wiizvMixedAlignment = false;
+    wizardry123MaximumBonus = false;
+    wizardry123Effects = 0;
+}
+
+extern "C" void wizardry123SetMaxBonus(bool enabled)
+{
+    wizardry123MaximumBonus = enabled;
+}
+
+extern "C" void wizardry123SetEffects(unsigned mask)
+{
+    // メニューは灯り・保護・識別、ROMは灯り・識別・保護の順。
+    wizardry123Effects = (mask & 1) | ((mask & 2) << 1) | ((mask & 4) >> 1);
+}
+
+static inline void wizardry123EffectsHook()
+{
+    using wizardry123::loromPc;
+    // 効果の参照時だけビットを補う。原作の残り時間やセーブデータはそのまま扱う。
+    switch (Registers.PBPC & 0x7fffff)
+    {
+    case loromPc(0x81c0+3): case loromPc(0x8786+3): case loromPc(0x885d+3):
+    case loromPc(0x9c9b+3): case loromPc(0xe40c+3): case loromPc(0x14ce0+3):
+    case loromPc(0x9c57+4): case loromPc(0xe3c0+4): case loromPc(0xe61c+4):
+        Registers.AL |= wizardry123Effects & 1;
+        break;
+    case loromPc(0xa06d+3):
+        Registers.AL |= wizardry123Effects & 2;
+        break;
+    case loromPc(0xae62+3): case loromPc(0x21e0b+3):
+    case loromPc(0x2372c+3): case loromPc(0x23b4f+3):
+        Registers.AL |= wizardry123Effects & 4;
+        break;
+    case loromPc(0x22fec+3):
+        if (Registers.AL & wizardry123Effects) ICPU._Zero = 1;
+        break;
+    }
 }
 
 extern "C" WIIZV_EXPORT bool wiizv_set_mixed_alignment(bool enabled)
@@ -139,6 +180,10 @@ extern "C" WIIZV_EXPORT bool wiizv_set_effects(unsigned mask)
 
 static inline void wiizvEffectsHook()
 {
+    if (wizardry123Effects) wizardry123EffectsHook();
+    // 抽選直後のSTA $101Cだけに介入し、配分中はゲームに残りポイントを管理させる。
+    if (wizardry123MaximumBonus && (Registers.PBPC & 0x7fffff) == wizardry123::creationBonusPc)
+        Registers.AL = 60;
     if (!wiizvAssistProfile) return;
     wiizvTavernHook();
     // 初期化と起動済みマーカーの記録は残し、ロゴ表示とその待機だけを省く。

@@ -255,6 +255,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         NativeCore.setNoMpCost(next,chosen.noMpCost());view.mpSupported=NativeCore.mpSupported(next);
         NativeCore.setMixedParty(next,chosen.mixedParty());view.partySupported=NativeCore.partySupported(next);
         view.effectsSupported=NativeCore.effectsSupported(next);
+        view.gaidenEffectsSupported=NativeCore.gaidenEffectsSupported(next);
         NativeCore.setEffects(next,chosen.effects()&view.effectsSupported);
         view.gameOptionsSupported=NativeCore.gameOptionsSupported(next);
         NativeCore.setGameOptions(next,chosen.gameOptions()&view.gameOptionsSupported);

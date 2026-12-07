@@ -1,3 +1,61 @@
+#include "wizardry123_map.h"
+
+static bool wizardryVExtraFrame;
+
+extern "C" void wizardryVSetRepeatFrame(bool extraFrame)
+{
+    wizardryVExtraFrame=extraFrame;
+}
+
+static inline void wizardryVRepeatHook()
+{
+    // After the initial press, advance the four direction timers once per
+    // host update. The NMI still reads the joypad on every emulated frame.
+    if(wizardryVExtraFrame && (Registers.PBPC&0x7fffff)==0x0081ca &&
+       Registers.X.W<4 && Registers.D.W==0 && Memory.RAM[0x10+Registers.X.W]<0x80)
+        S9xSetPCBase((Registers.PBPC&0xff0000)|0x81df);
+}
+
+static unsigned wizardry123MoveStatus;
+static uint8 wizardry123MoveX,wizardry123MoveY,wizardry123MoveFloor;
+static unsigned wizardry123MoveStack;
+
+extern "C" void wizardry123RequestMove(unsigned x,unsigned y,unsigned floor)
+{
+    wizardry123MoveX=x;
+    wizardry123MoveY=y;
+    wizardry123MoveFloor=floor;
+    wizardry123MoveStatus=1;
+}
+
+extern "C" unsigned wizardry123MoveResult() {return wizardry123MoveStatus;}
+extern "C" void wizardry123CancelMove() {wizardry123MoveStatus=0;}
+
+static inline void wizardry123MovementHook()
+{
+    if ((Registers.PBPC&0x7fffff)!=wizardry123::fieldWaitResume)return;
+    if(wizardry123MoveStatus==2 && Registers.S.W==wizardry123MoveStack) {
+        wizardry123MoveStatus=3;
+        return;
+    }
+    auto* ram=Memory.RAM;
+    const unsigned stack=Registers.S.W;
+    if(wizardry123MoveStatus!=1 || stack<0x1e03 || stack>=0x1f00 || Registers.D.W ||
+       Registers.DB!=Registers.PB || CheckEmulation() || !CheckMemory() ||
+       wizardry123::mapInBattle(ram) || !(ram[0x57]&0x10) || !ram[wizardry123::mapFloorAddress])return;
+    ram[0xfe0]=wizardry123MoveX;
+    ram[0xfe1]=wizardry123MoveY;
+    ram[0xfe2]=wizardry123MoveFloor;
+    wizardry123MoveStack=stack;
+    wizardry123MoveStatus=2;
+    // 原作のマロールと同じ移動・描画ルーチンを探索ループから呼ぶ。
+    ram[Registers.S.W--]=Registers.PB;
+    constexpr unsigned returnAddress=wizardry123::fieldWaitResume-1;
+    ram[Registers.S.W--]=static_cast<uint8>(returnAddress>>8);
+    ram[Registers.S.W--]=static_cast<uint8>(returnAddress);
+    S9xSetPCBase(0x819004);
+}
+
 // 原作の探索・キャンプの入力待ちを判定する。
 static bool wiizvMovePending = false;
 static unsigned wiizvMoveStatus = 0;
@@ -67,6 +125,7 @@ extern "C" WIIZV_EXPORT unsigned wiizv_move_status() { return wiizvMoveStatus; }
 
 static inline void wiizvMovementHook()
 {
+    if(wizardry123MoveStatus)wizardry123MovementHook();
     if (wiizvMoveStatus == 3 && Registers.PB == 5 && Registers.PCw == 0x809f)
         wiizvMoveStatus = 2;
     if (!wiizvMovePending) return;

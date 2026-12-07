@@ -1967,8 +1967,11 @@ void CPU::process(unsigned long const cycles) {
 					unsigned imml, immh;
 					PC_READ(imml);
 					PC_READ(immh);
-
-					READ(a, immh << 8 | imml);
+					const unsigned address = immh << 8 | imml;
+					READ(a, address);
+					const unsigned instruction = (pc - 3) & 0xffff;
+					if (wramLoadFilter && instruction < 0x8000 && address >= 0xc000 && address < 0xe000)
+						a = wramLoadFilter(wramLoadFilterData, mem_.mappedRomOffset(instruction), address, a);
 				}
 
 				break;
