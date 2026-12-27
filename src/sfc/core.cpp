@@ -248,8 +248,7 @@ bool SfcCore::load() {
 SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBootLogo) : rom(std::move(data)) {
     const auto profile=identifySfcGame(rom);
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
-    continuousDirections=profile.game==SfcGame::DragonQuest3;
-    scrollingDirections=profile.game==SfcGame::DragonQuest5;
+    scrollingDirections=profile.game==SfcGame::DragonQuest3||profile.game==SfcGame::DragonQuest5;
 #endif
     if (profile.game!=SfcGame::Unknown) {
         rom.erase(rom.begin(),rom.begin()+profile.copierHeader);
@@ -411,13 +410,13 @@ void SfcCore::step(unsigned inputButtons) {
             if(newlyPressed&(1u<<bit))inputPulseFrames[bit]=2;
         }
         heldButtons=pulsedButtons;
-        // DQ V starts walking after 7 held frames and repeats menu input after 18.
+        // DQ III and V start walking within 7 held frames; their menus repeat after 18 or more.
         directions.begin(inputButtons,2,scrollingDirections?14:2);
     }
     for(unsigned i=0;i<frames;++i) {
         if(speedHalf>2) {
             // Wizardry V limits repeats in its own timer hook, so it can see the raw hold.
-            buttons=directions.next(continuousDirections||wizardryVRepeatProfile);
+            buttons=directions.next(wizardryVRepeatProfile);
             for(unsigned bit=0;bit<inputPulseFrames.size();++bit) {
                 auto& remaining=inputPulseFrames[bit];
                 if(!remaining)continue;

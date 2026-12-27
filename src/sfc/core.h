@@ -24,7 +24,6 @@ class SfcCore {
     unsigned heldButtons = 0;
     std::array<unsigned,12> inputPulseFrames{};
     TurboDirections directions;
-    bool continuousDirections = false;
     bool scrollingDirections = false;
     bool renderVideo = true;
     bool wizardryAudioProfile = false;
