@@ -7,6 +7,7 @@ Androidを主対象に、FC・GB/GBC・SFC向けの対象RPG(Wizardry)を遊ぶ�
 - 倍速プレイ。BGM・SEは1倍速で再生されます。
 - サポート処理（チートのこと）
   - 戦闘終了時の経験値・ゴールドの倍化
+  - アイテムの整理(Wizardry)
   - 独自マップ・移動(Wizardry)
   - キャラクタの編集(Wizardry)
   - その他
