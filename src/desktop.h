@@ -18,8 +18,8 @@ inline unsigned controllerButtons(SDL_GameController* pad, bool swapXY=false, bo
     for(int i=0;i<8;++i) if(SDL_GameControllerGetButton(pad,buttons[i])) value|=1u<<i;
     // SDL normalizes Switch Pro face positions; X/Y use the printed labels.
     if(SDL_GameControllerGetType(pad)==SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) swapXY=!swapXY;
-    if(SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_X)) value|=sfc?(swapXY?1024u:2048u):(swapXY?4u:8u);
-    if(SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_Y)) value|=sfc?(swapXY?2048u:1024u):(swapXY?8u:4u);
+    if(SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_X)) value|=sfc?(swapXY?2048u:1024u):(swapXY?4u:8u);
+    if(SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_Y)) value|=sfc?(swapXY?1024u:2048u):(swapXY?8u:4u);
     if(sfc&&SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_LEFTSHOULDER))value|=256;
     if(sfc&&SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER))value|=512;
     return value;
