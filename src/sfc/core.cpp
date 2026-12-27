@@ -8,6 +8,7 @@
 #endif
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
 #include "apu/apu.h"
+#include "ppu.h"
 extern "C" void wizardrySetAudioTiming(bool supported,int speedup);
 extern "C" void wizardryVSetRepeatFrame(bool extraFrame);
 #endif
@@ -246,6 +247,10 @@ bool SfcCore::load() {
 
 SfcCore::SfcCore(std::vector<char> data,const std::vector<char>* ram,bool skipBootLogo) : rom(std::move(data)) {
     const auto profile=identifySfcGame(rom);
+#if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
+    continuousDirections=profile.game==SfcGame::DragonQuest3;
+    scrollingDirections=profile.game==SfcGame::DragonQuest5;
+#endif
     if (profile.game!=SfcGame::Unknown) {
         rom.erase(rom.begin(),rom.begin()+profile.copierHeader);
     } else {
@@ -383,6 +388,13 @@ SfcCore::~SfcCore() {
     }
 }
 
+#if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_TURBO_CHECK)
+static std::array<unsigned,6> scrollPosition() {
+    return {PPU.BG[0].HOffset,PPU.BG[0].VOffset,PPU.BG[1].HOffset,PPU.BG[1].VOffset,
+        PPU.BG[2].HOffset,PPU.BG[2].VOffset};
+}
+#endif
+
 void SfcCore::step(unsigned inputButtons) {
     if (active!=this) throw std::runtime_error("SFCセッションが終了しました");
     buttons=inputButtons;
@@ -391,10 +403,7 @@ void SfcCore::step(unsigned inputButtons) {
     frameRemainder+=speedHalf;
     const unsigned frames=frameRemainder/2;
     frameRemainder%=2;
-    // Let the game read held directions on every emulated frame.
-    constexpr unsigned directionMask=0xf0;
-    const unsigned heldDirections=inputButtons&directionMask;
-    const unsigned pulsedButtons=inputButtons&~heldDirections;
+    const unsigned pulsedButtons=inputButtons&~TurboDirections::mask;
     if(speedHalf>2) {
         // Keep each new action-button press visible for two game frames.
         const unsigned newlyPressed=pulsedButtons&~heldButtons;
@@ -402,10 +411,13 @@ void SfcCore::step(unsigned inputButtons) {
             if(newlyPressed&(1u<<bit))inputPulseFrames[bit]=2;
         }
         heldButtons=pulsedButtons;
+        // DQ V starts walking after 7 held frames and repeats menu input after 18.
+        directions.begin(inputButtons,2,scrollingDirections?14:2);
     }
     for(unsigned i=0;i<frames;++i) {
         if(speedHalf>2) {
-            buttons=heldDirections;
+            // Wizardry V limits repeats in its own timer hook, so it can see the raw hold.
+            buttons=directions.next(continuousDirections||wizardryVRepeatProfile);
             for(unsigned bit=0;bit<inputPulseFrames.size();++bit) {
                 auto& remaining=inputPulseFrames[bit];
                 if(!remaining)continue;
@@ -414,8 +426,10 @@ void SfcCore::step(unsigned inputButtons) {
             }
         }
         renderVideo=i+1==frames;
+        const auto backgrounds=scrollPosition();
         if(wizardryVRepeatProfile)wizardryVSetRepeatFrame(i!=0);
         retro_run();
+        if(scrollingDirections&&backgrounds!=scrollPosition())directions.moved();
     }
     if(wizardryVRepeatProfile)wizardryVSetRepeatFrame(false);
     renderVideo=true;
@@ -428,6 +442,7 @@ void SfcCore::step(unsigned inputButtons) {
 void SfcCore::clearInputPulses() {
     heldButtons=0;
     inputPulseFrames={};
+    directions.reset();
 }
 
 void SfcCore::applySpeed() {
@@ -667,50 +682,62 @@ bool SfcCore::mapKey(unsigned bits) {
     return (bits&1)&&findSfcDungeonCell(cells,mapX,mapY);
 }
 
-bool SfcCore::mapMoveCanStart()const {
+bool SfcCore::wizardry123MapReady()const {
     if(active!=this||!mapOpen)return false;
-    if(!wizardry123MapProfile)return wiizv_can_move()||wiizv_can_leave_camp();
     const auto* ram=systemRam();
     return ram&&!wizardry123::mapInBattle(ram)&&ram[wizardry123::mapFloorAddress]&&
         ram[0x1b27]&&ram[0x1b27]<=6;
 }
 
-bool SfcCore::moveMap() {
-    if(wizardry123MapProfile) {
-        if(!mapMoveCanStart())return false;
-        const auto* ram=systemRam();
-        const auto before=state();
-        auto beforePixels=pixels;
-        const auto restore=[&] {
-            wizardry123CancelMove();
-            buttons=0;
+bool SfcCore::mapMoveCanStart() {
+    if(active!=this||!mapOpen)return false;
+    if(!wizardry123MapProfile)return wiizv_can_move()||wiizv_can_leave_camp();
+    // イベント待ちや移動先の都合で失敗する場合があるため、スロット1を上書きする前に試走する。
+    return moveWizardry123(true);
+}
+
+bool SfcCore::moveWizardry123(bool checkOnly) {
+    if(!wizardry123MapReady())return false;
+    const auto* ram=systemRam();
+    const auto before=state();
+    auto beforePixels=pixels;
+    const auto restore=[&] {
+        wizardry123CancelMove();
+        buttons=0;
+        pcm.clear();
+        pixels.swap(beforePixels);
+        if(!loadState(before))throw std::runtime_error("移動前の状態を復元できません");
+    };
+    wizardry123RequestMove(mapX,mapY,selectedFloor());
+    bool moved=false;
+    try {
+        for(unsigned frame=0;frame<360;++frame) {
+            const bool camp=!(ram[0x57]&0x10);
+            buttons=wizardry123MoveResult()==1&&camp&&frame%16>=3&&frame%16<6?2:0;
             pcm.clear();
-            pixels.swap(beforePixels);
-            if(!loadState(before))throw std::runtime_error("移動前の状態を復元できません");
-        };
-        wizardry123RequestMove(mapX,mapY,selectedFloor());
-        try {
-            for(unsigned frame=0;frame<360;++frame) {
-                const bool camp=!(ram[0x57]&0x10);
-                buttons=wizardry123MoveResult()==1&&camp&&frame%16>=3&&frame%16<6?2:0;
-                pcm.clear();
-                retro_run();
-                if(wizardry123MoveResult()!=3)continue;
-                if(ram[wizardry123::mapXAddress]!=mapX||ram[wizardry123::mapYAddress]!=mapY||
-                   ram[wizardry123::mapFloorAddress]!=selectedFloor())break;
-                wizardry123CancelMove();
-                closeMap();
-                pcm.clear();
-                audioPhase=0;
-                return true;
-            }
-        } catch(...) {
-            restore();
-            throw;
+            retro_run();
+            if(wizardry123MoveResult()!=3)continue;
+            moved=ram[wizardry123::mapXAddress]==mapX&&ram[wizardry123::mapYAddress]==mapY&&
+                ram[wizardry123::mapFloorAddress]==selectedFloor();
+            break;
         }
+    } catch(...) {
         restore();
-        return false;
+        throw;
     }
+    if(checkOnly||!moved) {
+        restore();
+        return moved;
+    }
+    wizardry123CancelMove();
+    closeMap();
+    pcm.clear();
+    audioPhase=0;
+    return true;
+}
+
+bool SfcCore::moveMap() {
+    if(wizardry123MapProfile)return moveWizardry123(false);
     const bool fromCamp=active==this&&wiizv_can_leave_camp();
     if(active!=this||!mapOpen||!findSfcDungeonCell(mapPages[mapPage],mapX,mapY)||
        (!fromCamp&&!wiizv_can_move()))return false;

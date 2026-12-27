@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "../turbo_directions.h"
 #if defined(__ANDROID__) || defined(_WIN32) || defined(WIZPLAYER_ANDROID_MAP_CHECK)
 #include "wizardry_map.h"
 #include "../wizardry_inventory.h"
@@ -22,6 +23,9 @@ class SfcCore {
     unsigned frameRemainder = 0;
     unsigned heldButtons = 0;
     std::array<unsigned,12> inputPulseFrames{};
+    TurboDirections directions;
+    bool continuousDirections = false;
+    bool scrollingDirections = false;
     bool renderVideo = true;
     bool wizardryAudioProfile = false;
     bool wizardryVRepeatProfile = false;
@@ -60,6 +64,8 @@ class SfcCore {
     bool dq3IntroProfile=false;
     bool dq3SkipIntro=false;
     bool maxBonus=false,mixedParty=false,skipLogo=false,noMpCost=false;
+    bool wizardry123MapReady()const;
+    bool moveWizardry123(bool checkOnly);
     WiizItemTransfer editInventory(unsigned from,unsigned item,unsigned to,WiizItemAction action);
     WiizItemTransfer editWizardry123Inventory(unsigned from,unsigned item,unsigned to,WiizItemAction action);
     std::vector<WizardryPartyMember> wizardry123Items()const;
@@ -121,7 +127,8 @@ public:
     }
     bool mapKey(unsigned bits);
     bool moveMap();
-    bool mapMoveCanStart()const;
+    // 移動を保存前に確認する。試走した場合も呼び出し前の状態へ戻す。
+    bool mapMoveCanStart();
     std::vector<uint32_t> mapFrame()const;
     bool characterEditorSupported()const{return itemProfile||wizardry123CharacterProfile;}
     bool canEditCharacters()const;

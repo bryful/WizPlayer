@@ -17,6 +17,14 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "GNU")
   target_compile_definitions(binjnes PUBLIC BINJNES_GCC)
 endif()
 
+# Keep local build paths out of distributed binaries.
+if(MSVC)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}" native_source_dir)
+  target_compile_options(binjnes PRIVATE "/d1trimfile:${native_source_dir}")
+else()
+  target_compile_options(binjnes PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
+endif()
+
 set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/gambatte/libgambatte)
 file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS ${CORE}/src/*.cpp)
 add_library(gambatte STATIC ${CORE_SOURCES} ${CORE}/libretro/gambatte_log.c)

@@ -8,6 +8,7 @@
 #include "party_support.h"
 #include "dq3_personality.h"
 #include "gaiden_effects.h"
+#include "turbo_directions.h"
 
 class TurboRunner {
     gambatte::GB* main_=nullptr;
@@ -35,8 +36,9 @@ class TurboRunner {
     }
     std::array<unsigned,4> repeatAt_{};
     std::array<unsigned,4> pressFrames_{};
+    TurboDirections directions_;
     static std::vector<char> coreState(gambatte::GB& core){std::vector<char> data(core.stateSize());core.saveState(data.data());return data;}
-    void clearRepeat(){previous_=tick_=0;repeatAt_.fill(0);pressFrames_.fill(0);}
+    void clearRepeat(){previous_=tick_=0;repeatAt_.fill(0);pressFrames_.fill(0);directions_.reset();}
     static unsigned read32(const std::vector<char>& data,size_t offset){
         unsigned value=0;for(unsigned i=0;i<4;i++)value|=static_cast<unsigned>(static_cast<unsigned char>(data[offset+i]))<<(i*8);return value;
     }
@@ -199,18 +201,21 @@ public:
             else if(tick_>=repeatAt_[i]){due|=bit;repeatAt_[i]=tick_+6;}
         }
         previous_=held;remainder_+=halfSpeed_;int frames=remainder_/2;remainder_%=2;
-        constexpr unsigned directionMask=gambatte::InputGetter::RIGHT|gambatte::InputGetter::LEFT|
-            gambatte::InputGetter::UP|gambatte::InputGetter::DOWN;
+        // DQ III repeats menu input later than Wizardry; keep its longer walking press.
+        directions_.begin(held,4,driver_.dq?14:4);
         // Keep action-button presses visible across short input scan gaps.
         for(unsigned b=0;b<pressFrames_.size();b++)if(due&(1u<<b))pressFrames_[b]=4;
         unsigned samples=0;
         for(int i=0;i<frames;i++){
-            input=held&directionMask;
+            input=directions_.next();
             for(unsigned b=0;b<pressFrames_.size();b++)if(pressFrames_[b]){input|=1u<<b;--pressFrames_[b];}
             if(halfSpeed_==2)input=held;
+            const auto* io=static_cast<const unsigned char*>(main_->zeropage_ptr());
+            const unsigned scrollX=io[-0x3d],scrollY=io[-0x3e];
             samples=35112;
             main_->runFor(pixels.data(),160,sound.data(),sound.size(),samples);
             if(personality_.busy())break;
+            if(driver_.dq&&(scrollX!=io[-0x3d]||scrollY!=io[-0x3e]))directions_.moved();
         }
         if(music_)samples=music_->run(sound);
         return samples;
